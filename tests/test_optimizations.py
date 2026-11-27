@@ -133,4 +133,3 @@ def test_get_tool_schemas_and_definitions_support_filtering() -> None:
 
     none_schemas = get_tool_schemas(names=None)
     assert len(none_schemas) == len(all_defs)
-

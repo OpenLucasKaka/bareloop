@@ -6,6 +6,7 @@ from typing import Any
 
 import bareloop
 from bareloop import Agent, Plugin, ToolDefinition, hook, tool
+from bareloop.agent import SimpleTokenizer
 
 
 class MockClient:
@@ -125,6 +126,7 @@ def test_agent_run_with_custom_tool(tmp_path: Path):
         workdir=tmp_path,
         tools=[get_weather],
         max_rounds=5,
+        tokenizer=SimpleTokenizer(),
     )
 
     result = agent.run("What's the weather in Tokyo?")
@@ -162,6 +164,7 @@ def test_agent_hook_interception(tmp_path: Path):
         workdir=tmp_path,
         tools=[dangerous_action],
         max_rounds=5,
+        tokenizer=SimpleTokenizer(),
     )
 
     # Register hook that blocks the dangerous action

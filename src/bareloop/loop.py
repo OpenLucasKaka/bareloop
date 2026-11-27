@@ -282,10 +282,7 @@ def execute_agent_loop(
                     tool_schemas = get_tool_schemas()
                 if custom_tools:
                     for custom_tool_def in custom_tools.values():
-                        if (
-                            allowed_tool_names is None
-                            or custom_tool_def.name in allowed_tool_names
-                        ):
+                        if allowed_tool_names is None or custom_tool_def.name in allowed_tool_names:
                             tool_schemas.append(custom_tool_def.as_openai_tool())
                 current_token = tokenizer.apply_chat_template(
                     messages,

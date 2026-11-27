@@ -1,4 +1,5 @@
 """Backward-compatible alias for teammate module."""
+
 import sys
 
 from bareloop.tools.adapters import teammate
