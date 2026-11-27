@@ -187,9 +187,9 @@ class TeammateRuntime:
         except (FileNotFoundError, ValueError) as exc:
             return None, f"Error: Invalid task assignment: {exc}"
 
-    def bash(self, command: str, shouldBack: bool = False) -> str:
+    def bash(self, command: str) -> str:
         cwd, error = self.current_cwd()
-        return error or run_bash(command, cwd=cwd, shouldBack=shouldBack)
+        return error or run_bash(command, cwd=cwd)
 
     def read(self, path: str, limit: int | None = None) -> str:
         cwd, error = self.current_cwd()

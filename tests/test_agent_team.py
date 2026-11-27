@@ -2,6 +2,7 @@ import json
 import threading
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import create_autospec
 
 import pytest
 
@@ -91,16 +92,42 @@ def test_no_task_runtime_has_handlers_and_cwd_tools_reject_safely():
     assert runtime.glob("*.py") == "Error: 需要先分配task才能调用工具"
 
 
+@pytest.mark.parametrize(
+    "command,expected",
+    [
+        ("pwd", None),
+        ("printf teammate-failure; exit 7", "Error: command exited with code 7\nteammate-failure"),
+    ],
+)
+def test_teammate_bash_executes_real_shell_in_assigned_cwd(
+    monkeypatch, tmp_path, command, expected
+):
+    workdir = tmp_path / "assigned workspace"
+    workdir.mkdir()
+    runtime = index.TeammateRuntime("worker", "developer", "inspect", None, False)
+    monkeypatch.setattr(runtime, "current_cwd", lambda: (workdir, None))
+    block = SimpleNamespace(
+        id="call_bash",
+        function=SimpleNamespace(name="bash", arguments=json.dumps({"command": command})),
+    )
+
+    result = index._run_teammate_tool("worker", block, runtime.handlers)
+
+    assert result == (str(workdir.resolve()) if expected is None else expected)
+
+
 def test_cwd_tool_handlers_forward_all_parameters(monkeypatch, tmp_path):
     runtime = index.TeammateRuntime("worker", "developer", "work", None, False)
     monkeypatch.setattr(runtime, "current_cwd", lambda: (tmp_path, None))
     calls = []
+    shell = create_autospec(
+        index.run_bash,
+        side_effect=lambda command, cwd=None: calls.append(("bash", command, cwd)) or "bash-ok",
+    )
     monkeypatch.setattr(
         index,
         "run_bash",
-        lambda command, cwd=None, shouldBack=False: (
-            calls.append(("bash", command, cwd, shouldBack)) or "bash-ok"
-        ),
+        shell,
     )
     monkeypatch.setattr(
         index,
@@ -125,13 +152,13 @@ def test_cwd_tool_handlers_forward_all_parameters(monkeypatch, tmp_path):
         lambda pattern, cwd=None: calls.append(("glob", pattern, cwd)) or "glob-ok",
     )
 
-    assert runtime.bash("make", shouldBack=True) == "bash-ok"
+    assert runtime.bash("make") == "bash-ok"
     assert runtime.read("a", limit=4) == "read-ok"
     assert runtime.write("b", "body") == "write-ok"
     assert runtime.edit("c", "old", "new") == "edit-ok"
     assert runtime.glob("**/*.py") == "glob-ok"
     assert calls == [
-        ("bash", "make", tmp_path, True),
+        ("bash", "make", tmp_path),
         ("read", "a", 4, tmp_path),
         ("write", "b", "body", tmp_path),
         ("edit", "c", "old", "new", tmp_path),
