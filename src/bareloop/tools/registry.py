@@ -103,7 +103,7 @@ _TOOL_DEFINITIONS = (
     ),
     ToolDefinition(
         name="read",
-        description="读取文本文件",
+        description="读取文本文件，遵循 .bareloopignore 和默认目录忽略规则",
         parameters=_parameters(
             {
                 "path": _string("相对于工作目录的文件路径"),
@@ -117,7 +117,7 @@ _TOOL_DEFINITIONS = (
     ),
     ToolDefinition(
         name="glob",
-        description="按 glob pattern 递归查找文件",
+        description="按 glob pattern 递归查找文件，遵循 .bareloopignore 和默认目录忽略规则",
         parameters=_parameters(
             {
                 "pattern": _string("相对于工作目录的 glob pattern"),

@@ -194,6 +194,29 @@ Task creation and updates reject missing dependencies and direct or indirect dep
 the task-store lock. A cycle raises `bareloop.task_system.TaskDependencyCycleError` (a `ValueError`)
 with the offending chain, leaving the stored task unchanged.
 
+### Ignore noisy files
+
+The `read` and `glob` tools ignore directories named `node_modules`, `__pycache__`, and `.git`
+at any depth. Add a UTF-8 `.bareloopignore` in the active workspace to hide additional paths:
+
+```text
+# Build output and logs
+/dist/
+cache/
+*.log
+private/*.txt
+```
+
+Each non-empty, non-comment line is a case-sensitive pattern supporting `*`, `?`, and `[abc]`.
+Patterns without a slash match names at any depth; a leading slash or embedded slash matches paths
+relative to the workspace root. A trailing slash matches directories and their contents. In path
+patterns, `*` also matches `/`, so `private/*.txt` includes `private/nested/file.txt`.
+These are simple wildcard rules; Git ignore negation (`!`) and nested ignore files are unsupported.
+
+Rules are reloaded on each operation. `glob` filters matching results; `read` returns an ignored-path
+error before reading file content. Both the requested path and any symlink target are checked.
+These filters apply to `read` and `glob`; workspace containment remains a separate check.
+
 ### Run interactively in PyCharm
 
 BareLoop uses `prompt_toolkit`, so its Run console needs terminal emulation for interactive input and

@@ -178,6 +178,28 @@ uv run bareloop
 成环时抛出 `bareloop.task_system.TaskDependencyCycleError`（继承 `ValueError`），
 错误信息包含成环路径，磁盘上的原任务保持不变。
 
+### 忽略无关文件
+
+`read` 和 `glob` 默认忽略任意层级的 `node_modules`、`__pycache__`、`.git` 目录。
+在当前工作区根目录创建 UTF-8 编码的 `.bareloopignore`，可追加忽略规则：
+
+```text
+# 构建产物和日志
+/dist/
+cache/
+*.log
+private/*.txt
+```
+
+每行一条规则，忽略空行和以 `#` 开头的注释，匹配区分大小写，支持 `*`、`?`、`[abc]`。
+不含斜杠的规则匹配任意层级的名称；以 `/` 开头或中间包含 `/` 的规则从工作区根目录匹配。
+末尾 `/` 表示只匹配目录及其内容。路径规则中的 `*` 也匹配 `/`，因此 `private/*.txt`
+包含 `private/nested/file.txt`。这是简单通配符规则，不支持 Git ignore 的 `!` 反选或嵌套忽略文件。
+
+每次操作都会重新加载规则。`glob` 从结果中过滤命中的路径；`read` 在读取目标文件内容前
+返回忽略提示，同时检查请求路径与符号链接实际指向的路径。这些过滤规则作用于 `read` 和
+`glob`，工作区越界检查仍独立执行。
+
 ### 在 PyCharm 中交互运行
 
 BareLoop 使用 `prompt_toolkit`，因此 Run Console 需要模拟终端，交互输入和多行快捷键才能
