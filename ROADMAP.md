@@ -1,6 +1,19 @@
 # BareLoop Roadmap
 
-> 最后更新：2026-09-11
+> 最后更新：2026-11-27
+
+## 维护交付约定（2026-11-27）
+
+维护改动通过相关测试和项目检查后，按功能创建原子提交并推送到 `origin/main`。
+推送前同步远端进展，推送后核验提交 SHA 与对应 CI 状态；无实际改动时不创建空提交。
+用户其他修改及未跟踪文件保留在工作区，不随维护提交一起上传。
+下方历史记录中的“未提交或推送”描述的是各轮结束时的状态，不是当前交付规则。
+
+本批维护改动已在独立工作区与远端 `0c1acae`（MCP 可选初始化）整合验证：
+Python 3.12.15 全量 352 passed in 9.86s，Ruff Lint、格式与 sdist / wheel 构建通过。
+构建出的 wheel 已验证 CLI 帮助、初始统计和中文 JSONL 导出，新增测试包含在 sdist 中。
+离线构建首次被本机缓存访问限制阻止，获准使用现有缓存后通过；未新增依赖。
+托管 CI 状态以推送后的对应提交为准，本地通过不代替远端结果。
 
 ## 状态说明
 
@@ -12,16 +25,83 @@
 ## 社区任务列表 (Community Issues & Roadmap)
 
 ### 🌟 新手友好 (Good First Issue)
-- [ ] `planned` **CLI 交互指令扩展** ([#19](https://github.com/OpenLucasKaka/bareloop/issues/19))：新增 `/stats`（展示会话耗时与 Token 用量）、`/compact`（手动触发上下文压缩）及 `/export`（导出对话记录）。
-- [ ] `planned` **文件工具支持 `.bareloopignore`**：在 `run_glob` 与 `run_read` 中增加模式匹配，自动忽略 `node_modules`、`__pycache__`、`.git` 等无关噪音。
-- [ ] `planned` **模型定价配置补充**：扩充 `evals/model-pricing.example.yaml`，补全主流商业与开源模型的定价预设。
+- [x] `done` **CLI 交互指令扩展** ([#19](https://github.com/OpenLucasKaka/bareloop/issues/19))：`/stats` 展示会话耗时、模型轮数、工具调用与 Provider Token 用量（包含定时任务）；`/compact` 在本地缩短旧工具结果；`/export` 将当前上下文导出为独立 UTF-8 JSONL 文件。
+- [x] `done` **文件工具支持 `.bareloopignore`**：`run_glob` 与 `run_read` 按工作区加载通配符规则，默认忽略 `node_modules/`、`__pycache__/`、`.git/`，检查请求路径与符号链接目标；支持根目录锚定、目录规则与热更新，具体匹配语义见 README。
+- [x] `done` **模型定价配置补充**：`evals/model-pricing.example.yaml` 增加 GPT-6 Astra、GPT-6.1 Sol、GPT-6 Luna、DeepSeek Flash 与 V4 Pro 五个官方托管 API 预设，附 2026-11-16 核价日期、来源及适用条件；中英文文档说明模型 ID 匹配、缓存／峰谷／长上下文等计费限制。
 
 ### 🛠️ 进阶工程优化 (Help Wanted)
+- [ ] `planned` **大目录扫描剪枝**：已确认 `glob` 会遍历被忽略目录后再过滤结果；100 个依赖包的临时目录实验产生 402 次无用目录扫描。公共工具修改方案待用户确认，复现证据和验收条件见[诊断报告](docs/maintenance/2026-11-09-glob-pruning.md)。
 - [ ] `planned` **Worktree 垃圾回收与自动清理 (GC)**：在会话结束或异常退出时，自动安全修剪过期的 Git Worktree 与临时分支。
-- [ ] `planned` **Task 系统 DAG 成环检测** ([#20](https://github.com/OpenLucasKaka/bareloop/issues/20))：在子任务依赖添加时执行拓扑环路校验，防止死锁。
+- [x] `done` **Task 系统 DAG 成环检测** ([#20](https://github.com/OpenLucasKaka/bareloop/issues/20))：创建、保存任务时在锁内执行迭代 DFS，拒绝自依赖、间接成环和缺失依赖；抛出包含成环路径的 `TaskDependencyCycleError`，兼容长依赖链与并发修改。
+- [x] `done` **macOS CI 回归配置**：保留现有 Ubuntu 任务及触发条件，新增独立的 macOS / Python 3.12 全量测试任务；使用锁定依赖安装。本地 macOS 验证通过，GitHub 托管 runner 尚待推送后验证，不代表 Windows 已受支持。
+- [x] `done` **CI 格式与打包检查**：在 Ubuntu 任务中补充 `ruff format --check .` 和 `uv build`，将开发文档要求的格式校验、sdist / wheel 构建纳入 CI；复用现有工具，不新增依赖。
+- [x] `done` **Task 文件锁进程回归基线**：使用独立 spawn 进程验证持锁互斥、正常退出嵌套锁、锁内异常和进程突然退出后的释放；正常／异常场景在持锁进程仍存活时检查释放，防止进程退出掩盖缺失的解锁逻辑。当前覆盖 Unix `fcntl` 行为，不代表 Windows 支持已完成。
+- [x] `done` **Teammate Shell 调用修复**：移除内部适配器传给 `run_bash` 的无效 `shouldBack` 参数，恢复已分配任务的 Shell 执行；补充真实 Shell 的工作目录和非零退出回归，并用真实函数签名约束测试替身。
 - [ ] `planned` **Windows / 跨平台终端兼容**：优化不同操作系统下的路径规范化与 PowerShell 终端交互兼容性。
 
 ### 🚀 核心架构演进 (Core Features)
 - [ ] `planned` **Goal Loop 的 Worker/Evaluator 闭环落地** ([#21](https://github.com/OpenLucasKaka/bareloop/issues/21))：基于已有的状态模型实现独立的验收评估器、预算上限控制与长程任务自动续跑。
 - [ ] `planned` **MCP 远程连接心跳与超时重连**：增强 Streamable HTTP 远程 MCP 服务在断网或波动下的自动重试与弹性恢复。
 - [x] `done` **官方 SWE-bench 评测适配器**：支持标准 Issue 数据集执行、工作区检出与 predictions.jsonl 生成。
+
+## 最近维护验证（2026-11-27）
+
+本轮检查跨平台 Shell 调用链时，优先处理了已在 macOS 复现的 Teammate 命令执行故障。
+改动仅涉及 `src/bareloop/agent_team/index.py`、`tests/test_agent_team.py` 和本路线图。
+
+### Bug 修复报告
+
+- **现象**：在 macOS / Python 3.14.8、`main` 分支上，为 Teammate 提供有效任务目录后，经 `_run_teammate_tool` 执行 `pwd` 返回 `Error: TypeError: run_bash() got an unexpected keyword argument 'shouldBack'`；命令未启动。HEAD 为 `17b818567e21a6318270fdd7a9183596cc7d66db`，`git show HEAD` 确认该问题已存在于基准代码。
+- **根因（已确认）**：`TeammateRuntime.bash` 无条件转发 `shouldBack=False`，但 `tools/shell.py` 中 `run_bash` 仅接受 `command/cwd/timeout`，Python 因参数不匹配抛出异常；`_run_teammate_tool` 将其转为错误结果。旧参数转发测试使用接受 `shouldBack` 的替身，因此未检验真实函数契约。Teammate 工具 Schema 在 `agent_team/config.py` 中本就只保留 `command`。
+- **修复**：内部方法收敛为 `bash(command)`，向 Shell 传入命令和任务目录。调用点检索确认生产代码仅通过该实例的工具映射使用它，包导出不包含此内部类。不采用给底层 Shell 添加兼容参数或新增后台机制的方案；共享 Shell、公开工具 Schema 和依赖均无需修改。
+- **验证**：
+  - 修复前：`.venv/bin/pytest -q tests/test_agent_team.py -k 'teammate_bash_executes_real_shell or cwd_tool_handlers_forward_all_parameters'`，3 failed、20 deselected；两项新增真实 Shell 用例及签名约束替身均复现错误。
+  - 修复后：`.venv/bin/pytest -q tests/test_agent_team.py tests/test_runtime.py -k 'teammate or cwd_tool_handlers or shell or bash'`，11 passed、103 deselected in 1.46s（Python 3.14.8）。
+  - 完整回归：`UV_PROJECT_ENVIRONMENT=/tmp/bareloop-macos-ci.3qo85d/venv UV_OFFLINE=1 uv run --locked pytest -q`，324 passed in 10.46s（Python 3.12.15），含上轮文件锁进程测试。
+  - `.venv/bin/ruff check .`、`.venv/bin/ruff format --check .` 通过，99 个 Python 文件格式合规；`uv build --offline --python 3.12 --out-dir /tmp/bareloop-teammate-n3nlxn_c/dist` 的 sdist / wheel 构建通过；`git diff --check` 通过。最终无失败检查。
+- **同类排查**：检索全部 `run_bash`、`shouldBack`、`TeammateRuntime` 调用，并核对 Teammate 的 `read/write/edit/glob` 参数。主 Agent / subagent 的 dispatcher 已在前台调用前移除 `shouldBack`，其他转发未发现同类不匹配；独立只读核查结论一致。Windows 的 `fcntl` 与 Unix 进程组兼容问题仍待后续方案，本轮没有扩大修复范围。
+- **预防**：参数转发测试使用 `create_autospec` 按真实函数签名校验；新增测试经 `_run_teammate_tool` 调用真实 Shell，覆盖含空格的任务目录及退出码 7 的错误输出，不再只验证替身。
+- **回滚**：仅撤销上述三文件的本轮差异，保留此前修改。修改前副本及本轮差异补丁保存在 `/tmp/bareloop-teammate-n3nlxn_c/`；补丁尚在时，可先执行 `git apply --check -R /tmp/bareloop-teammate-n3nlxn_c/maintenance.patch`，通过后再执行同命令去掉 `--check`。临时目录被清理后需按本轮差异手工撤销，勿还原整份既有路线图。
+
+所有改动保留为本地修改，未提交或推送；未启动真实 Agent、未调用模型、未执行托管 CI 或 Windows 测试。
+下一步：继续形成 Windows 文件锁与进程清理的最小兼容方案；本轮 Shell 修复不代表跨平台支持已经完成。
+
+## 维护验证（2026-11-26）
+
+本轮仅新增 `tests/test_task_lock_processes.py` 并更新本路线图；未修改公共实现或依赖，保留此前改动与用户未跟踪文件。
+测试以 Pipe 消息同步、非阻塞文件锁探测及有限超时验证行为，不使用固定 sleep 判断竞争；失败时也会回收测试创建的子进程。
+
+- Python 3.14.8：`.venv/bin/pytest -q tests/test_task_lock_processes.py`，3 passed in 1.81s。
+- 复用临时 Python 3.12.15 环境，以 `UV_PROJECT_ENVIRONMENT=/tmp/bareloop-macos-ci.3qo85d/venv UV_OFFLINE=1 uv run --locked pytest -q` 执行完整回归：322 passed in 11.26s。
+- `.venv/bin/ruff check .`、`.venv/bin/ruff format --check .`：通过，99 个 Python 文件格式合规。
+- `uv build --offline --python 3.12 --out-dir /tmp/bareloop-task-lock.NOzEWD/dist`：sdist 与 wheel 均构建成功；`git diff --check` 通过。
+- 本轮无失败检查；未调用真实模型、未执行托管 CI，未在 Windows 运行。互斥探测使用 `fcntl`，Windows 适配时需更换平台相关探测并保留同等验收条件。
+
+下一步：将上述跨进程互斥和退锁要求纳入 Windows 文件锁适配方案，公共实现修改仍需确认。撤销本轮只需删除新增测试文件及本轮路线图内容，不还原其他改动。所有改动保留为本地修改，未提交或推送。
+
+## 维护验证（2026-11-25）
+
+本轮仅在 `.github/workflows/ci.yml` 增加两个检查步骤，并更新本路线图。
+此前 macOS 任务、既有代码改动和用户未跟踪文件均保留。
+
+- 复用上一轮的临时 Python 3.12.15 环境，通过 `UV_PROJECT_ENVIRONMENT` 与 `UV_OFFLINE=1` 执行 `uv run --locked pytest -q`：319 passed in 8.77s。
+- 同一环境的 `uv run --locked ruff check .`、`uv run --locked ruff format --check .`：通过，98 个 Python 文件格式合规。
+- `uv build --offline --python 3.12 --out-dir /tmp/bareloop-ci-gates.1qacAZ/dist`：sdist 与 wheel 均构建成功。
+- PyYAML 解析及结构断言通过：新增步骤会正常传播失败状态，原有 Ubuntu 步骤和触发条件保留，macOS 安装与测试命令保持不变；`git diff --check` 通过。
+- 本轮检查均通过；未执行托管 GitHub Actions 或 Windows 验证。本地 macOS 结果不能代替 Ubuntu runner 验证，工作流仍是未提交的本地修改。
+
+下一步：继续梳理 Windows 文件锁与进程清理的最小兼容方案；大目录扫描剪枝仍待此前方案确认。撤销本轮只需移除新增的 `Check Formatting`、`Build Distributions` 两个步骤及本轮路线图记录，保留前轮改动。
+
+## 维护验证（2026-11-24）
+
+本轮仅修改 `.github/workflows/ci.yml` 和本路线图，保留此前未提交改动及未跟踪文件。
+按最小改动原则复用现有 Actions 与测试命令，不新增依赖或测试框架。
+
+- 原项目环境（macOS / Python 3.14.8）：`.venv/bin/pytest -q`，319 passed。
+- 临时环境（macOS / Python 3.12.15）：离线执行 `uv sync --locked --all-groups --python 3.12`，随后 `uv run --locked pytest -v`，319 passed；通过 `UV_PROJECT_ENVIRONMENT` 隔离，未替换项目 `.venv`。
+- `.venv/bin/ruff check .`、`.venv/bin/ruff format --check .` 通过，98 个 Python 文件格式符合要求。
+- `uv build --offline --python 3.12 --out-dir <临时目录>`：sdist 与 wheel 构建通过。
+- 使用现有 PyYAML 解析工作流，确认既有触发条件及 Ubuntu 任务保持不变、新任务包含 Python 3.12 安装与完整测试步骤；`git diff --check` 通过。
+- 未执行托管 GitHub Actions，也未验证 Windows；本机没有 `actionlint`，YAML 解析和结构检查不能替代托管工作流运行。
+
+下一步：明确 Windows 文件锁（当前使用 `fcntl`）与进程组清理的兼容方案，再推进终端适配；大目录扫描剪枝仍按此前方案等待确认。所有改动保留为本地修改，未提交或推送。
