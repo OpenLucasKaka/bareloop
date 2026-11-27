@@ -164,6 +164,16 @@ uv run bareloop
 按 `Enter` 发送，按 `Esc` + `Enter` 或 `Ctrl` + `J` 插入换行；输入 `q`、`quit` 或
 `exit` 退出。
 
+| 指令 | 功能 |
+| --- | --- |
+| `/clear` | 清空对话上下文，保留初始系统提示词和当前模式。 |
+| `/stats` | 查看会话耗时、模型轮数、工具调用数及 Provider 返回的输入/输出/总 Token，包含后台定时任务；缺失用量时显示 unavailable。 |
+| `/compact` | 在本地缩短较早的工具结果，保留最近 50 条工具结果及消息和工具调用结构，不发起模型请求。 |
+| `/export` | 将当前对话（含工具调用和结果）导出为 UTF-8 JSONL，保存在 `.bareloop/.transcripts/`，每次使用唯一文件名。 |
+
+这些指令不会结束会话。`/clear` 只清空上下文，会话统计会持续累积到 CLI 退出。
+导出的是当前内存中保留的上下文，如需保留原始消息，请在清空或压缩前导出。
+
 ### 在 PyCharm 中交互运行
 
 BareLoop 使用 `prompt_toolkit`，因此 Run Console 需要模拟终端，交互输入和多行快捷键才能

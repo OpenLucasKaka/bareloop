@@ -640,8 +640,10 @@ def test_cli_quit_result_preserves_current_mode(monkeypatch: pytest.MonkeyPatch)
     assert result == ("quit", None, mian.AgentMode.GOAL)
 
 
+@pytest.mark.parametrize("with_callback", [False, True])
 def test_queue_processor_passes_shared_session_and_releases_lock(
     monkeypatch: pytest.MonkeyPatch,
+    with_callback: bool,
 ) -> None:
     import bareloop.main as mian
     from bareloop.cron_scheduler import index as cron
@@ -649,6 +651,12 @@ def test_queue_processor_passes_shared_session_and_releases_lock(
     messages = [{"role": "system", "content": "system"}]
     trace = object()
     calls = []
+    results = []
+    turn_result = object()
+
+    def run_turn(received_messages, received_trace):
+        calls.append((received_messages, received_trace))
+        return turn_result
 
     class StopAfterOne:
         calls = 0
@@ -673,12 +681,15 @@ def test_queue_processor_passes_shared_session_and_releases_lock(
     monkeypatch.setattr(
         mian,
         "run_agent_turn_locked",
-        lambda received_messages, received_trace: calls.append((received_messages, received_trace)),
+        run_turn,
     )
 
-    cron.queue_processor_loop(messages, trace, StopAfterOne())
+    cron.queue_processor_loop(
+        messages, trace, StopAfterOne(), results.append if with_callback else None
+    )
 
     assert calls == [(messages, trace)]
+    assert results == ([turn_result] if with_callback else [])
     assert lock.released is True
 
 

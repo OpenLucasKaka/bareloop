@@ -180,6 +180,16 @@ Press `Enter` to send, `Esc` + `Enter` or `Ctrl` + `J` to insert a newline, and 
 Enter `/clear` to clear the conversation history while keeping the initial system prompt and
 current mode, without restarting the CLI.
 
+| Command | Behavior |
+| --- | --- |
+| `/stats` | Show elapsed session time, model rounds, tool calls and provider-reported input/output/total tokens, including scheduled turns. Missing usage is shown as unavailable. |
+| `/compact` | Shorten older tool results locally, preserving the latest 50 tool results and all message/tool-call structure. Makes no model request. |
+| `/export` | Save the current conversation, including tool calls and results, as UTF-8 JSONL under `.bareloop/.transcripts/`. Every export gets a unique filename. |
+
+These commands keep the active session running. `/clear` resets conversation context; session
+statistics continue accumulating until the CLI exits. Exports contain the context currently retained
+in memory, so export before clearing or compacting if you need the original messages.
+
 ### Run interactively in PyCharm
 
 BareLoop uses `prompt_toolkit`, so its Run console needs terminal emulation for interactive input and

@@ -1,7 +1,7 @@
 import hashlib
 import json
 import re
-import time
+from uuid import uuid4
 
 from bareloop.logger import logger
 from bareloop.settings import PRIMARY_MODEL, WORKDIR, client
@@ -92,10 +92,10 @@ def micro_compact(messages):
 
 def write_transcript(messages):
     TRANSCRIPT_DIR.mkdir(parents=True, exist_ok=True)
-    path = TRANSCRIPT_DIR / f".transcript_{int(time.time())}.jsonl"
-    with path.open("w") as f:
+    path = TRANSCRIPT_DIR / f".transcript_{uuid4().hex}.jsonl"
+    with path.open("x", encoding="utf-8") as f:
         for m in messages:
-            f.write(json.dumps(m, default=str) + "\n")
+            f.write(json.dumps(m, ensure_ascii=False, default=str) + "\n")
     return path
 
 

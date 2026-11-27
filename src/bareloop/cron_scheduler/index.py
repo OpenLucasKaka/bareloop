@@ -201,6 +201,7 @@ def queue_processor_loop(
     messages: list,
     trace_writer,
     stop_event: threading.Event = STOP_CRON,
+    on_turn_complete=None,
 ):
     """
     启动一个间隔0.2s的loop检查落盘的cron 如果到时间并且agentlock空闲时主动发起一轮对话
@@ -216,7 +217,9 @@ def queue_processor_loop(
             if has_cron_queue():
                 from bareloop.main import run_agent_turn_locked
 
-                run_agent_turn_locked(messages, trace_writer)
+                result = run_agent_turn_locked(messages, trace_writer)
+                if on_turn_complete is not None:
+                    on_turn_complete(result)
         finally:
             agent_lock.release()
 
@@ -239,7 +242,7 @@ def save_cron_durable():
             temporary.unlink(missing_ok=True)
 
 
-def start_cron_scheduler(messages: list, trace_writer):
+def start_cron_scheduler(messages: list, trace_writer, on_turn_complete=None):
     """
     启动两个线程
     1. 用于检查本地cron状态, 持续加入到处理cron队列中
@@ -262,6 +265,7 @@ def start_cron_scheduler(messages: list, trace_writer):
                 threading.Thread(
                     target=queue_processor_loop,
                     args=(messages, trace_writer),
+                    kwargs={"on_turn_complete": on_turn_complete},
                     name="queue_processor_loop",
                     daemon=True,
                 ),

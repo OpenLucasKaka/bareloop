@@ -4,6 +4,8 @@ import asyncio
 import logging
 import os
 from contextlib import suppress
+from dataclasses import dataclass, field
+from time import perf_counter
 from typing import Any
 
 from prompt_toolkit.patch_stdout import patch_stdout
@@ -24,11 +26,13 @@ for logger_name in (
     logging.getLogger(logger_name).setLevel(logging.ERROR)
 
 from bareloop.agent_team import BUS, active_teammates, consume_lead_inbox  # noqa: E402
+from bareloop.compact import micro_compact  # noqa: E402
+from bareloop.compact.index import write_transcript  # noqa: E402
 from bareloop.cron_scheduler import agent_lock, start_cron_scheduler  # noqa: E402
 from bareloop.goal import GoalController, create_goal_controller  # noqa: E402
 from bareloop.hook import hook as init_hooks  # noqa: E402
 from bareloop.hook import trigger_hook  # noqa: E402, F401
-from bareloop.loop import agent_loop  # noqa: E402
+from bareloop.loop import LoopExecutionResult, agent_loop  # noqa: E402
 from bareloop.mcp_integration import (  # noqa: E402
     start_background_mcp_init,
     wait_for_mcp_init,
@@ -42,8 +46,38 @@ from bareloop.settings import (  # noqa: E402
     DEFAUlT_MODEL,  # noqa: F401
 )
 from bareloop.skills import SKILL_REGISTRY, _scan_skills, list_skills  # noqa: E402
+from bareloop.telemetry import RunTelemetry  # noqa: E402
 from bareloop.trace import TraceWriter  # noqa: E402
 from bareloop.utils import format_team_events  # noqa: E402
+
+
+@dataclass
+class CliSessionStats:
+    started_at: float = field(default_factory=perf_counter)
+    rounds: int = 0
+    tool_calls: int = 0
+    telemetry: RunTelemetry = field(default_factory=RunTelemetry)
+
+    def record(self, result: LoopExecutionResult | None) -> None:
+        if result is not None:
+            self.rounds += result.rounds
+            self.tool_calls += result.tool_calls
+            self.telemetry.provider_calls.extend(result.telemetry.provider_calls)
+
+    def format(self) -> str:
+        tokens = (
+            f"input={self.telemetry.input_tokens}, output={self.telemetry.output_tokens}, "
+            f"total={self.telemetry.total_tokens}"
+            if self.telemetry.token_usage_available
+            else "unavailable (provider usage missing)"
+        )
+        if not self.telemetry.provider_calls:
+            tokens = "input=0, output=0, total=0"
+        return (
+            f"Session elapsed: {perf_counter() - self.started_at:.1f}s\n"
+            f"Rounds: {self.rounds} | Tool calls: {self.tool_calls}\n"
+            f"Tokens: {tokens}"
+        )
 
 
 def run_agent_turn_locked(
@@ -52,7 +86,7 @@ def run_agent_turn_locked(
     user_input: str | None = None,
     mode: AgentMode = AgentMode.NORMAL,
     goal_controller: GoalController | None = None,
-) -> None:
+) -> LoopExecutionResult | None:
     # 确保在真正执行 Agent turn 之前，后台并发进行的 MCP 握手已完成
     wait_for_mcp_init()
     if user_input is not None:
@@ -62,6 +96,7 @@ def run_agent_turn_locked(
     result = agent_loop(messages, tw, mode, goal_controller)
     if result and result.final_output:
         print(result.final_output)
+    return result
 
 
 def build_system() -> str:
@@ -120,6 +155,9 @@ def format_cli_help() -> str:
             "Available slash commands:",
             "  /mode   Toggle Normal / Goal execution mode",
             "  /clear  Reset conversation context",
+            "  /stats  Show session elapsed time, rounds, tool calls and token usage",
+            "  /compact  Shorten older tool results, keeping the latest 50",
+            "  /export  Save current conversation as JSONL in .bareloop/.transcripts/",
             "  /help   Show this help message",
             "  q, quit, exit   Exit the agent session",
             "",
@@ -188,8 +226,8 @@ async def _wait_for_cli_event(selected_mode: AgentMode) -> tuple[str, str | None
         return "quit", None, selected_mode
     if content in {"quit", "q", "exit"}:
         return "quit", None, selected_mode
-    if content == "/clear":
-        return "clear", None, selected_mode
+    if content in {"/clear", "/stats", "/compact", "/export"}:
+        return content[1:], None, selected_mode
     return "user", content, selected_mode
 
 
@@ -201,7 +239,8 @@ def create_session() -> None:
     tw = TraceWriter()
     goal_controller = create_goal_controller()
     messages: list[dict[str, Any]] = [{"role": "system", "content": build_system()}]
-    start_cron_scheduler(messages, tw)
+    stats = CliSessionStats()
+    start_cron_scheduler(messages, tw, stats.record)
     print("输入问题，回车发送。输入 q 退出。\n")
     mode = DEFAULT_MODE
     while True:
@@ -221,6 +260,22 @@ def create_session() -> None:
                 with agent_lock:
                     del messages[1:]
                 print("Conversation cleared. Start a new topic.\n")
+                continue
+            if kind in {"stats", "compact", "export"}:
+                with agent_lock:
+                    if kind == "stats":
+                        print(stats.format())
+                    elif kind == "compact":
+                        before = sum(len(str(message.get("content", ""))) for message in messages)
+                        messages[:] = micro_compact(messages)
+                        after = sum(len(str(message.get("content", ""))) for message in messages)
+                        print(f"Context compacted: removed {before - after} characters.")
+                    else:
+                        try:
+                            path = write_transcript(messages)
+                            print(f"Conversation exported to {path}")
+                        except OSError as error:
+                            print(f"Export failed: {error}")
                 continue
             if kind == "user":
                 tw.write(event_type="用户输入", data=input_prompt)
@@ -242,7 +297,8 @@ def create_session() -> None:
             break
 
         with agent_lock:
-            run_agent_turn_locked(messages, tw, input_prompt, mode, goal_controller)
+            result = run_agent_turn_locked(messages, tw, input_prompt, mode, goal_controller)
+            stats.record(result)
         if active_teammates:
             had_teammates = True
         if not input_prompt:

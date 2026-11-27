@@ -1,7 +1,9 @@
 """Tests for CLI functionality."""
 
+import json
 import sys
 from io import StringIO
+from types import SimpleNamespace
 from unittest.mock import Mock, call
 
 import pytest
@@ -147,6 +149,9 @@ def test_format_cli_help_includes_commands_and_context(monkeypatch):
 
     assert "/mode" in help_text
     assert "/clear" in help_text
+    assert "/stats" in help_text
+    assert "/compact" in help_text
+    assert "/export" in help_text
     assert "/help" in help_text
     assert "q, quit, exit" in help_text
     assert "Esc+Enter" in help_text
@@ -269,7 +274,8 @@ def test_loop_execution_result_bool():
 
 
 @pytest.mark.parametrize("mode_name", ["NORMAL", "GOAL"])
-def test_clear_command_is_a_local_event(monkeypatch, mode_name):
+@pytest.mark.parametrize("command", ["clear", "stats", "compact", "export"])
+def test_session_commands_are_local_events(monkeypatch, mode_name, command):
     import asyncio
 
     from bareloop import main
@@ -277,12 +283,12 @@ def test_clear_command_is_a_local_event(monkeypatch, mode_name):
     mode = getattr(main.AgentMode, mode_name)
 
     async def prompt_async(*_args, **_kwargs):
-        return "/clear"
+        return f"/{command}"
 
     monkeypatch.setattr(main.PROMPT_SESSION, "prompt_async", prompt_async)
     monkeypatch.setattr(main.BUS, "peek", lambda _recipient: [])
 
-    assert asyncio.run(main.wait_for_cli_event(mode)) == ("clear", None, mode)
+    assert asyncio.run(main.wait_for_cli_event(mode)) == (command, None, mode)
 
 
 @pytest.mark.parametrize("with_history", [False, True])
@@ -293,9 +299,9 @@ def test_clear_preserves_shared_session_and_skips_agent_turn(monkeypatch, capsys
     snapshots = []
     events = iter(["clear", "clear", "user", "quit"])
     trace = Mock()
-    agent_turn = Mock()
+    agent_turn = Mock(return_value=None)
 
-    def capture_session(messages, _trace):
+    def capture_session(messages, _trace, _on_turn_complete):
         shared_messages.append(messages)
         if with_history:
             messages.extend(
@@ -335,3 +341,142 @@ def test_clear_preserves_shared_session_and_skips_agent_turn(monkeypatch, capsys
         call(event_type="用户输入", data="new topic"),
         call(event_type="停止对话"),
     ]
+
+
+@pytest.fixture
+def cli_runtime(monkeypatch):
+    from bareloop import main
+
+    runtime = SimpleNamespace(main=main, history=[], events=[], trace=Mock(), background_results=[])
+    runtime.agent_loop = Mock(
+        return_value=main.LoopExecutionResult(True, "answer", tool_calls=0, rounds=1)
+    )
+
+    def start_scheduler(messages, _trace, on_turn_complete):
+        runtime.messages = messages
+        messages.extend(runtime.history)
+        for result in runtime.background_results:
+            on_turn_complete(result)
+
+    async def wait_for_event(mode):
+        kind, prompt = runtime.events.pop(0)
+        return kind, prompt, mode
+
+    monkeypatch.setattr(main, "init_hooks", lambda: None)
+    monkeypatch.setattr(main, "start_background_mcp_init", lambda: None)
+    monkeypatch.setattr(main, "wait_for_mcp_init", lambda: None)
+    monkeypatch.setattr(main, "_scan_skills", lambda: None)
+    monkeypatch.setattr(main, "build_system", lambda: "system")
+    monkeypatch.setattr(main, "TraceWriter", lambda: runtime.trace)
+    monkeypatch.setattr(main, "start_cron_scheduler", start_scheduler)
+    monkeypatch.setattr(main, "wait_for_cli_event", wait_for_event)
+    monkeypatch.setattr(main, "agent_loop", runtime.agent_loop)
+    monkeypatch.setattr(main, "active_teammates", {})
+    return runtime
+
+
+def test_stats_includes_failed_and_background_turns_and_survives_clear(cli_runtime, capsys):
+    from bareloop.telemetry import ProviderCallMetric, RunTelemetry, RunTermination
+
+    main = cli_runtime.main
+    usage = RunTelemetry(provider_calls=[ProviderCallMetric(10, True, 100, 20, 120)])
+    cli_runtime.background_results = [main.LoopExecutionResult(True, "cron", 2, 3, telemetry=usage)]
+    cli_runtime.agent_loop.return_value = main.LoopExecutionResult(
+        False, "", 1, 2, telemetry=usage, termination=RunTermination.MAX_ROUNDS
+    )
+    cli_runtime.events = [("user", "hello"), ("clear", None), ("stats", None), ("quit", None)]
+
+    main.create_session()
+
+    output = capsys.readouterr().out
+    assert "Session elapsed:" in output
+    assert "Rounds: 5 | Tool calls: 3" in output
+    assert "input=200, output=40, total=240" in output
+    cli_runtime.agent_loop.assert_called_once()
+    assert cli_runtime.messages == [{"role": "system", "content": "system"}]
+
+
+def test_stats_does_not_estimate_missing_provider_usage():
+    from bareloop.main import CliSessionStats, LoopExecutionResult
+    from bareloop.telemetry import ProviderCallMetric, RunTelemetry
+
+    stats = CliSessionStats()
+    assert "input=0, output=0, total=0" in stats.format()
+    stats.record(
+        LoopExecutionResult(
+            True,
+            "done",
+            0,
+            2,
+            telemetry=RunTelemetry(
+                provider_calls=[
+                    ProviderCallMetric(10, True, 100, 20, 120),
+                    ProviderCallMetric(10, True, None, None, None),
+                ]
+            ),
+        )
+    )
+    assert "Tokens: unavailable" in stats.format()
+    assert "Rounds: 2" in stats.format()
+
+
+@pytest.mark.parametrize("tool_count", [0, 51])
+def test_compact_preserves_recent_results_and_shared_conversation(cli_runtime, tool_count):
+    for index in range(tool_count):
+        cli_runtime.history.extend(
+            [
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [{"id": f"call-{index}", "type": "function"}],
+                },
+                {"role": "tool", "tool_call_id": f"call-{index}", "content": "x" * 200},
+            ]
+        )
+    cli_runtime.events = [("compact", None), ("user", "continue"), ("quit", None)]
+
+    cli_runtime.main.create_session()
+
+    messages = cli_runtime.messages
+    assert messages[0] == {"role": "system", "content": "system"}
+    assert messages[-1] == {"role": "user", "content": "continue"}
+    if tool_count:
+        assert messages[2]["content"] == "[Earlier tool result compacted. Re-run if needed.]"
+        assert messages[-2]["content"] == "x" * 200
+        assert len(messages) == 104
+    cli_runtime.agent_loop.assert_called_once()
+    assert cli_runtime.agent_loop.call_args.args[0] is messages
+
+
+def test_repeated_exports_preserve_unicode_and_tool_calls(cli_runtime, tmp_path, monkeypatch):
+    from bareloop.compact import index as compact
+
+    monkeypatch.setattr(compact, "TRANSCRIPT_DIR", tmp_path)
+    cli_runtime.history = [
+        {"role": "user", "content": "继续维护"},
+        {"role": "assistant", "tool_calls": [{"id": "tool-1", "type": "function"}]},
+        {"role": "tool", "tool_call_id": "tool-1", "content": "完成"},
+    ]
+    cli_runtime.events = [("export", None), ("export", None), ("quit", None)]
+
+    cli_runtime.main.create_session()
+
+    paths = list(tmp_path.glob("*.jsonl"))
+    assert len(paths) == 2
+    for path in paths:
+        text = path.read_text(encoding="utf-8")
+        assert "继续维护" in text
+        assert [json.loads(line) for line in text.splitlines()] == cli_runtime.messages
+    cli_runtime.agent_loop.assert_not_called()
+
+
+def test_export_failure_keeps_cli_usable(cli_runtime, monkeypatch, capsys):
+    monkeypatch.setattr(
+        cli_runtime.main, "write_transcript", Mock(side_effect=OSError("disk is full"))
+    )
+    cli_runtime.events = [("export", None), ("user", "continue"), ("quit", None)]
+
+    cli_runtime.main.create_session()
+
+    assert "Export failed: disk is full" in capsys.readouterr().out
+    cli_runtime.agent_loop.assert_called_once()
