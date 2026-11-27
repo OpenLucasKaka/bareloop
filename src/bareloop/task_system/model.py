@@ -22,6 +22,10 @@ _task_thread_lock = threading.RLock()
 _task_store_state = threading.local()
 
 
+class TaskDependencyCycleError(ValueError):
+    """A proposed dependency graph contains a circular chain."""
+
+
 @contextmanager
 def task_lock() -> Iterator[None]:
     """Serialize task operations across threads and processes."""
@@ -115,15 +119,12 @@ class TaskStore:
         if blocked_by is not None and not isinstance(blocked_by, list):
             raise ValueError("blocked_by must be a list of task ids")
 
-        dependencies = list(dict.fromkeys(blocked_by or []))
-        for dependency in dependencies:
+        for dependency in blocked_by or []:
             if not isinstance(dependency, str) or TASK_ID_PATTERN.fullmatch(dependency) is None:
                 raise ValueError(f"Invalid task id: {dependency}")
+        dependencies = list(dict.fromkeys(blocked_by or []))
 
         with task_lock():
-            missing = [task_id for task_id in dependencies if not self.exists(task_id)]
-            if missing:
-                raise ValueError(f"dependency does not exist: {', '.join(missing)}")
             for _ in range(100):
                 task = Task(
                     id=f"task_{secrets.token_hex(4)}",
@@ -133,6 +134,9 @@ class TaskStore:
                     status="pending",
                     owner=None,
                 )
+                if self.exists(task.id):
+                    continue
+                self._validate_dependencies(task)
                 try:
                     with self.get_path(task.id, create_root=True).open(
                         "x", encoding="utf-8"
@@ -143,11 +147,38 @@ class TaskStore:
                     continue
         raise RuntimeError("Could not allocate a unique task ID")
 
+    def _validate_dependencies(self, task: Task) -> None:
+        """Check the proposed graph while holding task_lock, without recursive traversal."""
+        path = [task.id]
+        active = {task.id}
+        visited: set[str] = set()
+        stack = [iter(task.blocked_by)]
+        while stack:
+            dependency = next(stack[-1], None)
+            if dependency is None:
+                visited.add(path[-1])
+                active.remove(path.pop())
+                stack.pop()
+                continue
+            if dependency in active:
+                cycle = path[path.index(dependency) :] + [dependency]
+                raise TaskDependencyCycleError(f"dependency cycle detected: {' -> '.join(cycle)}")
+            if dependency in visited:
+                continue
+            try:
+                prerequisite = self.load(dependency)
+            except FileNotFoundError as exc:
+                raise ValueError(f"dependency does not exist: {dependency}") from exc
+            active.add(dependency)
+            path.append(dependency)
+            stack.append(iter(prerequisite.blocked_by))
+
     def save(self, task: Task) -> None:
         if not isinstance(task, Task):
             raise TypeError("task must be a Task")
         self._validate(task)
         with task_lock():
+            self._validate_dependencies(task)
             path = self.get_path(task.id, create_root=True)
             temporary_path = path.with_name(
                 f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp"

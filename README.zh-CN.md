@@ -174,6 +174,10 @@ uv run bareloop
 这些指令不会结束会话。`/clear` 只清空上下文，会话统计会持续累积到 CLI 退出。
 导出的是当前内存中保留的上下文，如需保留原始消息，请在清空或压缩前导出。
 
+创建或保存任务时，会在任务存储锁内检查缺失依赖与直接、间接依赖环。
+成环时抛出 `bareloop.task_system.TaskDependencyCycleError`（继承 `ValueError`），
+错误信息包含成环路径，磁盘上的原任务保持不变。
+
 ### 在 PyCharm 中交互运行
 
 BareLoop 使用 `prompt_toolkit`，因此 Run Console 需要模拟终端，交互输入和多行快捷键才能

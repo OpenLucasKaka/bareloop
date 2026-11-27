@@ -3,10 +3,12 @@ from __future__ import annotations
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
 
+from bareloop.task_system import TaskDependencyCycleError
 from bareloop.task_system import model as task_model
 from bareloop.task_system import utils as task_utils
 from bareloop.task_system.model import Task, TaskStore
@@ -111,6 +113,103 @@ def test_blocked_by_and_error_contracts(task_store: TaskStore) -> None:
     dependency.status = "completed"
     task_utils.save_task(dependency)
     assert task_utils.can_start(blocked.id) is True
+
+
+@pytest.mark.parametrize("length", [1, 2, 3])
+def test_save_rejects_dependency_cycles_without_changing_disk(task_store: TaskStore, length):
+    tasks = [task_store.create("root")]
+    for _ in range(length - 1):
+        tasks.append(task_store.create("dependent", blocked_by=[tasks[-1].id]))
+    root = tasks[0]
+    original = task_store.get_path(root.id).read_bytes()
+    root.blocked_by = [tasks[-1].id]
+
+    with pytest.raises(TaskDependencyCycleError, match="dependency cycle detected") as error:
+        task_utils.save_task(root)
+
+    assert root.id in str(error.value)
+    assert tasks[-1].id in str(error.value)
+    assert task_store.get_path(root.id).read_bytes() == original
+
+
+def test_save_rejects_missing_dependencies(task_store: TaskStore):
+    task = task_store.create("root")
+    task.blocked_by = ["task_deadbeef"]
+
+    with pytest.raises(ValueError, match="dependency does not exist: task_deadbeef"):
+        task_store.save(task)
+
+    assert task_store.load(task.id).blocked_by == []
+
+
+def test_shared_prerequisite_is_not_a_cycle(task_store: TaskStore):
+    root = task_store.create("root")
+    left = task_store.create("left", blocked_by=[root.id])
+    right = task_store.create("right", blocked_by=[root.id])
+    leaf = task_store.create("leaf", blocked_by=[left.id, right.id])
+    leaf.subject = "updated"
+
+    task_store.save(leaf)
+
+    assert task_store.load(leaf.id) == leaf
+
+
+def test_create_rejects_existing_cycle_and_allows_repair(task_store: TaskStore):
+    first = task_store.create("first")
+    second = task_store.create("second", blocked_by=[first.id])
+    first.blocked_by = [second.id]
+    task_store.get_path(first.id).write_text(json.dumps(asdict(first)), encoding="utf-8")
+
+    with pytest.raises(TaskDependencyCycleError, match="dependency cycle detected"):
+        task_store.create("blocked", blocked_by=[first.id])
+
+    assert len(task_store.list()) == 2
+    first.blocked_by = []
+    task_store.save(first)
+    assert task_store.create("repaired", blocked_by=[second.id]).blocked_by == [second.id]
+
+
+def test_long_dependency_chain_does_not_use_python_recursion(task_store: TaskStore):
+    dependencies = []
+    for index in range(1100):
+        task = Task(f"task_{index:08x}", "chain", "", None, dependencies, "pending")
+        task_store.get_path(task.id, create_root=True).write_text(
+            json.dumps(asdict(task)), encoding="utf-8"
+        )
+        dependencies = [task.id]
+
+    leaf = task_store.create("leaf", blocked_by=dependencies)
+    assert task_store.load(leaf.id) == leaf
+
+
+def test_concurrent_dependency_updates_cannot_create_a_cycle(task_store: TaskStore):
+    first = task_store.create("first")
+    second = task_store.create("second")
+    first.blocked_by = [second.id]
+    second.blocked_by = [first.id]
+    barrier = threading.Barrier(2)
+
+    def save(task):
+        barrier.wait()
+        try:
+            task_store.save(task)
+            return task
+        except ValueError as error:
+            return error
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(save, [first, second]))
+
+    assert sum(isinstance(result, Task) for result in results) == 1
+    errors = [result for result in results if isinstance(result, ValueError)]
+    assert len(errors) == 1
+    assert "dependency cycle detected" in str(errors[0])
+
+
+@pytest.mark.parametrize("dependency", [[], {}, 123, "invalid"])
+def test_create_reports_invalid_dependency_values(task_store: TaskStore, dependency):
+    with pytest.raises(ValueError, match="Invalid task id"):
+        task_store.create("invalid", blocked_by=[dependency])
 
 
 def test_claim_creates_assignment_lease_and_uses_in_process_status(

@@ -1,4 +1,4 @@
-from bareloop.task_system.model import Task, TaskStore, task_lock
+from bareloop.task_system.model import Task, TaskDependencyCycleError, TaskStore, task_lock
 from bareloop.task_system.utils import (
     can_start,
     check_task_status,
@@ -14,6 +14,7 @@ from bareloop.task_system.utils import (
 
 __all__ = [
     "Task",
+    "TaskDependencyCycleError",
     "TaskStore",
     "can_start",
     "check_task_status",

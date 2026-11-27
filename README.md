@@ -190,6 +190,10 @@ These commands keep the active session running. `/clear` resets conversation con
 statistics continue accumulating until the CLI exits. Exports contain the context currently retained
 in memory, so export before clearing or compacting if you need the original messages.
 
+Task creation and updates reject missing dependencies and direct or indirect dependency cycles under
+the task-store lock. A cycle raises `bareloop.task_system.TaskDependencyCycleError` (a `ValueError`)
+with the offending chain, leaving the stored task unchanged.
+
 ### Run interactively in PyCharm
 
 BareLoop uses `prompt_toolkit`, so its Run console needs terminal emulation for interactive input and
