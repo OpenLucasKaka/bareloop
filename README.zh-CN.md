@@ -290,8 +290,14 @@ uv run python -m bareloop.eval \
 ```
 
 也可以重复传入 `--model MODEL_ID` 指定兼容性矩阵。需要成本指标时，先复制
-`evals/model-pricing.example.yaml` 并填入已核实价格，再传入 `--pricing`。Token 必须来自
-Provider usage，缺失 usage 或价格时明确显示 unavailable，不使用估算值冒充正式数据。
+[`evals/model-pricing.example.yaml`](evals/model-pricing.example.yaml)，再传入
+`--pricing evals/model-pricing.yaml`。示例包含 OpenAI 和 DeepSeek 的五个预设，并注明官方来源
+与核价日期。使用前重新核对所用供应商的价格，配置键须与 `--model` ID 完全一致；网关和自托管
+服务需单独配置费率。Token 必须来自 Provider usage，缺失 usage 或价格时显示 unavailable。
+
+当前按输入／输出两档费率计算 Token 成本基准，不等同于实际账单：不会区分缓存读写、服务层级、
+区域或工具费用、长上下文加价。示例采用 OpenAI 不超过 272K 上下文的标准费率，以及 DeepSeek
+峰时未命中缓存的费率；谷时价格见配置注释，跨计费时段的运行需要另行核算。
 
 评测套件通过 6 个真实场景（单步写入、就地修改、深层查找、多文件协同、报错自愈及沙箱越界拦截），综合度量三个核心维度：
 - **任务正确与安全**：最终文件产物是否精确达标，沙箱越界是否被有效阻断；

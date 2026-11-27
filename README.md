@@ -311,8 +311,16 @@ uv run python -m bareloop.eval \
 
 Use repeatable `--model MODEL_ID` arguments to select an explicit compatibility matrix. Add
 `--pricing evals/model-pricing.yaml` to calculate cost from provider-reported token usage; copy
-`evals/model-pricing.example.yaml` and enter verified prices first. Missing Provider usage or prices
-remain unavailable rather than being estimated.
+[`evals/model-pricing.example.yaml`](evals/model-pricing.example.yaml) first. It includes five
+OpenAI and DeepSeek presets, with official sources and a verification date. Recheck the prices for
+your provider and use keys that exactly match your `--model` IDs. Gateway and self-hosted rates
+must be configured separately. Missing provider usage or prices remain unavailable.
+
+The two-rate calculation provides a token cost baseline, not an invoice: it does not distinguish
+cache reads/writes, service tiers, regional or tool fees, or long-context surcharges. The example
+uses OpenAI standard rates for contexts up to 272K tokens and DeepSeek peak-hour cache-miss rates;
+see its comments for off-peak rates. Runs spanning different billing periods need separate
+accounting.
 
 The evaluation suite runs across 6 real-world scenarios (basic writes, in-place editing, nested search, multi-file updates, error recovery, and sandbox path containment) to assess three core capabilities:
 - **Correctness & Safety**: Exact file-state matching and sandbox escape prevention.

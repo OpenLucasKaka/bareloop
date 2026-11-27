@@ -1,4 +1,34 @@
+# Verified against the official sources below on 2026-11-16.
+# USD per 1,000,000 tokens for hosted, standard synchronous text inference.
+# Copy to model-pricing.yaml, recheck rates, and match keys to your exact --model IDs.
+# Rates belong to the named provider; gateways and self-hosted models need their own rates.
+# BareLoop applies one input and one output rate to provider-reported token usage.
+# These are cost baselines, not invoices: cache discounts/writes, time-based rates,
+# long-context surcharges, Batch/Flex/Fast tiers, regional fees and tool fees are not modeled.
 models:
-  your-model-id:
-    input_usd_per_million: 1.0
-    output_usd_per_million: 4.0
+  # OpenAI: uncached input, standard processing, context up to 272K tokens.
+  # Pricing: https://openai.com/api/pricing/
+  # Model IDs: https://openai.com/index/gpt-6-astra/
+  # https://openai.com/index/introducing-gpt-6-1-sol/
+  # https://openai.com/index/introducing-gpt-6-sol-and-luna/
+  gpt-6-astra:
+    input_usd_per_million: 10.0
+    output_usd_per_million: 50.0
+  gpt-6.1-sol:
+    input_usd_per_million: 2.0
+    output_usd_per_million: 10.0
+  gpt-6-luna:
+    input_usd_per_million: 0.1
+    output_usd_per_million: 0.5
+
+  # DeepSeek: peak-hour, cache-miss rates for the official hosted API.
+  # https://api-docs.deepseek.com/quick_start/pricing/
+  # Peak: Mon-Fri 01:00-04:00 and 06:00-10:00 UTC, excluding Chinese public holidays.
+  # Off-peak input/output: Flash 0.15/0.60; V4 Pro 0.66/1.98 USD per million.
+  # Adjust both rates for an entirely off-peak run; mixed periods need separate accounting.
+  deepseek-flash:
+    input_usd_per_million: 0.3
+    output_usd_per_million: 1.2
+  deepseek-v4-pro:
+    input_usd_per_million: 1.32
+    output_usd_per_million: 3.96
