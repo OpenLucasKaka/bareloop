@@ -1,9 +1,6 @@
 from __future__ import annotations
 
-from pathlib import Path
 from types import SimpleNamespace
-
-import pytest
 
 from bareloop.compact import reactive_compact
 from bareloop.loop import execute_agent_loop
@@ -11,7 +8,6 @@ from bareloop.mode import AgentMode
 from bareloop.settings import DEFAULT_MODE, DEFAULT_MODEL, DEFAUlT_MODEL
 from bareloop.tools.dispatcher import dispatch_tool_result
 from bareloop.tools.registry import get_tool
-from bareloop.worktree import remove_worktree
 
 
 def test_naming_and_entrypoint_aliases() -> None:
@@ -110,13 +106,6 @@ def test_loop_recovers_from_context_overflow_with_reactive_compact() -> None:
     assert result.completed is True
     assert result.final_output == "Recovered answer"
     assert call_count == 2  # Proves that it retried after reactive compaction
-
-
-def test_worktree_lifecycle_cleanup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # Validation error on bad name
-    assert "Invalid worktree name" in remove_worktree("..bad")
-    # Non-existent worktree
-    assert "does not exist" in remove_worktree("non_existent_wt_test")
 
 
 def test_get_tool_schemas_and_definitions_support_filtering() -> None:

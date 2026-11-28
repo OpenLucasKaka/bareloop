@@ -1,6 +1,6 @@
 # BareLoop Roadmap
 
-> 最后更新：2026-11-27
+> 最后更新：2026-11-28
 
 ## 维护交付约定（2026-11-27）
 
@@ -37,6 +37,7 @@ Python 3.12.15 全量 352 passed in 9.86s，Ruff Lint、格式与 sdist / wheel 
 - [x] `done` **CI 格式与打包检查**：在 Ubuntu 任务中补充 `ruff format --check .` 和 `uv build`，将开发文档要求的格式校验、sdist / wheel 构建纳入 CI；复用现有工具，不新增依赖。
 - [x] `done` **Task 文件锁进程回归基线**：使用独立 spawn 进程验证持锁互斥、正常退出嵌套锁、锁内异常和进程突然退出后的释放；正常／异常场景在持锁进程仍存活时检查释放，防止进程退出掩盖缺失的解锁逻辑。当前覆盖 Unix `fcntl` 行为，不代表 Windows 支持已完成。
 - [x] `done` **Teammate Shell 调用修复**：移除内部适配器传给 `run_bash` 的无效 `shouldBack` 参数，恢复已分配任务的 Shell 执行；补充真实 Shell 的工作目录和非零退出回归，并用真实函数签名约束测试替身。
+- [x] `done` **Worktree 清理测试隔离**：删除测试统一使用临时 Git 仓库、Worktree 根目录和 Task 存储；验证目标清理及旁边 Worktree 的保留，使整套测试在无 `.git` 的源码副本中也能运行。
 - [ ] `planned` **Windows / 跨平台终端兼容**：优化不同操作系统下的路径规范化与 PowerShell 终端交互兼容性。
 
 ### 🚀 核心架构演进 (Core Features)
@@ -44,7 +45,27 @@ Python 3.12.15 全量 352 passed in 9.86s，Ruff Lint、格式与 sdist / wheel 
 - [ ] `planned` **MCP 远程连接心跳与超时重连**：增强 Streamable HTTP 远程 MCP 服务在断网或波动下的自动重试与弹性恢复。
 - [x] `done` **官方 SWE-bench 评测适配器**：支持标准 Issue 数据集执行、工作区检出与 predictions.jsonl 生成。
 
-## 最近维护验证（2026-11-27）
+## 最近维护验证（2026-11-28）
+
+本轮仅修改 `tests/test_optimizations.py`、`tests/test_worktree.py` 和本路线图，处理上轮审查发现的测试隔离问题；没有修改产品实现或依赖。
+
+### Bug 修复报告
+
+- **现象**：在 macOS / Python 3.12.15 上，将 `main` 的 `2ab5ebc` 源码导出到无 `.git` 的临时目录后，执行旧 `test_worktree_lifecycle_cleanup` 得到 1 failed；实际错误为 `Error: cannot read Git worktree registry: fatal: not a git repository (or any of the parent directories): .git`，而测试期待 `does not exist`。
+- **根因（已确认）**：旧测试在 `tests/test_optimizations.py` 中声明但没有使用 `tmp_path` / `monkeypatch`，直接调用真实 `remove_worktree`。该函数使用默认 `WORKTREE_DIR` 和 Task 锁，并在当前目录查询 Git 注册表，因此测试依赖运行位置。代码检查还确认：若默认目录碰巧存在同名工作树，调用链会尝试清理它；未在用户真实工作树上做破坏性复现。
+- **修复**：将非法名称和不存在名称的检查迁到 `tests/test_worktree.py`，复用 `git_task_store` 隔离仓库、Git CWD、Task 存储、锁文件与 Worktree 路径，并断言注册表不变。新增真实删除用例检查目标目录、分支、任务绑定全部清理，同时保留另一工作树及其绑定。不新增 fixture 模块，也不用 mock 掩盖真实 Git 行为。
+- **验证**：
+  - 在 `git archive 2ab5ebc` 导出的源码副本中，仅覆盖本轮两份测试文件；`PYTHONPATH` 指向副本源码，`BARELOOP_HOME` 指向临时目录，副本始终不含 `.git`。
+  - 同一 Python 3.12.15 环境执行 `python -m pytest -q`：353 passed in 12.90s；覆盖旧测试失败条件和真实创建／删除流程。
+  - `.venv/bin/ruff check .`、`.venv/bin/ruff format --check .`、`git diff --check` 通过；初次格式检查指出一处断言换行，调整后复查通过，最终无失败检查。
+  - 隔离副本执行 `uv build --offline --python 3.12 --out-dir /tmp/bareloop-test-isolation-arpaz4s5/dist`，sdist / wheel 均成功。
+- **同类排查**：搜索全部测试中的 `remove_worktree`、`create_worktree`、`WORKTREE_DIR`、`TASK_LOCK_PATH`；原来唯一未隔离的清理测试已迁移，现有创建／回滚测试均使用同一临时仓库 fixture。
+- **预防**：后续 Worktree 删除回归复用 `git_task_store`，不以“名字应该不存在”代替隔离。无 Git 元数据的源码副本全量回归可暴露对外部仓库状态的意外依赖。
+- **回滚**：对本轮提交执行 `git revert <本轮提交 SHA>`，只撤销这三份文件的变更；两项用户未跟踪文件不包含在提交内。
+
+下一步：继续梳理 Windows 文件锁与进程清理方案。推送后核验远端提交及对应 Ubuntu / macOS CI；未调用真实模型或验证 Windows。
+
+## 维护验证（2026-11-27）
 
 本轮检查跨平台 Shell 调用链时，优先处理了已在 macOS 复现的 Teammate 命令执行故障。
 改动仅涉及 `src/bareloop/agent_team/index.py`、`tests/test_agent_team.py` 和本路线图。

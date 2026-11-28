@@ -140,3 +140,36 @@ def test_create_worktree_rolls_back_if_task_binding_fails(
     assert not checkout.exists()
     assert _git(repo, "branch", "--list", "wt/rollback") == ""
     assert task_utils.load_task(task.id).worktree is None
+
+
+def test_remove_worktree_rejects_invalid_or_missing_name(
+    git_task_store: tuple[Path, TaskStore],
+) -> None:
+    repo, _store = git_task_store
+    registered = _git(repo, "worktree", "list", "--porcelain")
+
+    assert worktree_index.remove_worktree("..bad").startswith("Error: Invalid worktree name")
+    assert worktree_index.remove_worktree("missing") == "Error: Worktree 'missing' does not exist"
+    assert _git(repo, "worktree", "list", "--porcelain") == registered
+
+
+def test_remove_worktree_cleans_only_target_checkout_branch_and_task_binding(
+    git_task_store: tuple[Path, TaskStore],
+) -> None:
+    repo, _store = git_task_store
+    target = task_utils.create_task("remove")
+    sibling = task_utils.create_task("keep")
+    for name, task in [("target", target), ("sibling", sibling)]:
+        assert worktree_index.create_worktree(name, task.id).startswith(
+            f"Worktree '{name}' created"
+        )
+
+    result = worktree_index.remove_worktree("target")
+
+    assert result == "Worktree 'target' removed successfully"
+    assert not (worktree_index.WORKTREE_DIR / "target").exists()
+    assert _git(repo, "branch", "--list", "wt/target") == ""
+    assert task_utils.load_task(target.id).worktree is None
+    assert (worktree_index.WORKTREE_DIR / "sibling").is_dir()
+    assert _git(repo, "branch", "--list", "wt/sibling")
+    assert task_utils.load_task(sibling.id).worktree == "sibling"
