@@ -1,6 +1,6 @@
 # BareLoop Roadmap
 
-> 最后更新：2026-11-28
+> 最后更新：2026-11-29
 
 ## 维护交付约定（2026-11-27）
 
@@ -38,6 +38,7 @@ Python 3.12.15 全量 352 passed in 9.86s，Ruff Lint、格式与 sdist / wheel 
 - [x] `done` **Task 文件锁进程回归基线**：使用独立 spawn 进程验证持锁互斥、正常退出嵌套锁、锁内异常和进程突然退出后的释放；正常／异常场景在持锁进程仍存活时检查释放，防止进程退出掩盖缺失的解锁逻辑。当前覆盖 Unix `fcntl` 行为，不代表 Windows 支持已完成。
 - [x] `done` **Teammate Shell 调用修复**：移除内部适配器传给 `run_bash` 的无效 `shouldBack` 参数，恢复已分配任务的 Shell 执行；补充真实 Shell 的工作目录和非零退出回归，并用真实函数签名约束测试替身。
 - [x] `done` **Worktree 清理测试隔离**：删除测试统一使用临时 Git 仓库、Worktree 根目录和 Task 存储；验证目标清理及旁边 Worktree 的保留，使整套测试在无 `.git` 的源码副本中也能运行。
+- [ ] `planned` **Shell 超时后子进程清理**：已复现主 Shell 退出后子进程仍持锁及强制终止后未回收的问题；已在隔离副本准备候选修复和回归测试，共享实现修改待确认。证据与验收条件见[诊断与方案](docs/maintenance/2026-11-29-shell-timeout-cleanup.md)。
 - [ ] `planned` **Windows / 跨平台终端兼容**：优化不同操作系统下的路径规范化与 PowerShell 终端交互兼容性。
 
 ### 🚀 核心架构演进 (Core Features)
@@ -45,7 +46,20 @@ Python 3.12.15 全量 352 passed in 9.86s，Ruff Lint、格式与 sdist / wheel 
 - [ ] `planned` **MCP 远程连接心跳与超时重连**：增强 Streamable HTTP 远程 MCP 服务在断网或波动下的自动重试与弹性恢复。
 - [x] `done` **官方 SWE-bench 评测适配器**：支持标准 Issue 数据集执行、工作区检出与 predictions.jsonl 生成。
 
-## 最近维护验证（2026-11-28）
+## 最近维护验证（2026-11-29）
+
+检查跨平台进程清理前，先复现当前 Unix 实现的超时资源残留问题。
+基准 `main` / `4cbcd85` 与远端一致，没有上轮未提交的维护改动。
+本轮主仓库仅新增诊断文档并更新路线图；公共 Shell 实现和新增测试仍在隔离候选中，未应用。
+
+- 基准实现加回归用例：Python 3.12.15，3 failed、3 passed；三个失败分别确认子进程残留或 Shell 未完成回收。
+- 隔离候选最终全量 360 passed，7 项定向测试、Lint、格式和 sdist / wheel 构建通过；独立审查发现的清理超时返回契约问题已修正并通过复审。详情记录在[诊断与方案](docs/maintenance/2026-11-29-shell-timeout-cleanup.md)，此结果不表示候选已应用。
+- 本轮实际文档提交的基准源码在隔离副本中全量 353 passed in 9.81s；主仓库 Lint、格式和 `git diff --check` 通过。
+- 两项用户未跟踪文件保持原样。未更改依赖、公开接口或用户环境；Windows 尚未验证。
+
+下一步：确认共享 Shell 修复方案后应用候选，重新核对实际提交范围并完成推送和托管 CI 验证。
+
+## 维护验证（2026-11-28）
 
 本轮仅修改 `tests/test_optimizations.py`、`tests/test_worktree.py` 和本路线图，处理上轮审查发现的测试隔离问题；没有修改产品实现或依赖。
 
