@@ -1,6 +1,6 @@
 # BareLoop Roadmap
 
-> 最后更新：2026-11-29
+> 最后更新：2026-12-01
 
 ## 维护交付约定（2026-11-27）
 
@@ -38,6 +38,7 @@ Python 3.12.15 全量 352 passed in 9.86s，Ruff Lint、格式与 sdist / wheel 
 - [x] `done` **Task 文件锁进程回归基线**：使用独立 spawn 进程验证持锁互斥、正常退出嵌套锁、锁内异常和进程突然退出后的释放；正常／异常场景在持锁进程仍存活时检查释放，防止进程退出掩盖缺失的解锁逻辑。当前覆盖 Unix `fcntl` 行为，不代表 Windows 支持已完成。
 - [x] `done` **Teammate Shell 调用修复**：移除内部适配器传给 `run_bash` 的无效 `shouldBack` 参数，恢复已分配任务的 Shell 执行；补充真实 Shell 的工作目录和非零退出回归，并用真实函数签名约束测试替身。
 - [x] `done` **Worktree 清理测试隔离**：删除测试统一使用临时 Git 仓库、Worktree 根目录和 Task 存储；验证目标清理及旁边 Worktree 的保留，使整套测试在无 `.git` 的源码副本中也能运行。
+- [x] `done` **Worktree 删除保护回归**：在临时 Git 仓库中验证已跟踪修改、未跟踪文件和手动锁定的工作树不会被误删；显式保留分支时，未合并提交仍可读取，任务绑定正确解除。为后续 GC 提供保护性验收基线，不代表自动清理已实现。
 - [ ] `planned` **Shell 超时后子进程清理**：已复现主 Shell 退出后子进程仍持锁及强制终止后未回收的问题；已在隔离副本准备候选修复和回归测试，共享实现修改待确认。证据与验收条件见[诊断与方案](docs/maintenance/2026-11-29-shell-timeout-cleanup.md)。
 - [ ] `planned` **Windows / 跨平台终端兼容**：优化不同操作系统下的路径规范化与 PowerShell 终端交互兼容性。
 
@@ -46,7 +47,22 @@ Python 3.12.15 全量 352 passed in 9.86s，Ruff Lint、格式与 sdist / wheel 
 - [ ] `planned` **MCP 远程连接心跳与超时重连**：增强 Streamable HTTP 远程 MCP 服务在断网或波动下的自动重试与弹性恢复。
 - [x] `done` **官方 SWE-bench 评测适配器**：支持标准 Issue 数据集执行、工作区检出与 predictions.jsonl 生成。
 
-## 最近维护验证（2026-11-29）
+## 最近维护验证（2026-12-01）
+
+本轮只修改 `tests/test_worktree.py` 和本路线图，基于已同步远端的 `9f14e73`。
+Shell 清理候选仍按原方案待确认；本轮继续完成独立的 Worktree 可靠性测试，没有修改公共实现、依赖或公开接口。
+
+- 新增 5 个场景：默认删除保留已跟踪修改和未跟踪文件；普通及单次强制删除均保留手动锁定的工作树；`delete_branch=False` 保留带未合并提交的分支，同时移除工作树和任务绑定。
+- 检查文件内容、Git 工作树注册表、分支提交和任务绑定的实际状态，复用现有 `git_task_store` 隔离仓库、目录和 Task 存储，不用测试替身代替真实 Git 删除。
+- Python 3.12.15：定向 `python -m pytest -q tests/test_worktree.py`，21 passed；隔离全量 `python -m pytest -q`，358 passed in 11.63s。两次均报告 2 条 `importlib.metadata` 的 `DeprecationWarning: Implicit None on return values is deprecated and will raise KeyErrors.`，未屏蔽警告。
+- 在隔离副本中分别注入“默认也强制删除”“重复强制参数绕过工作树锁”“忽略保留分支参数”三种错误，相关测试分别产生 2、1、1 项预期失败。随后恢复源码并核验与基准一致，再运行上述完整回归；主仓库产品代码未被修改。
+- `ruff check .`、`ruff format --check .`、`git diff --check` 通过；首次格式检查指出一个断言换行，修正后通过。`uv build --offline --python 3.12 --out-dir <临时目录>` 的 sdist / wheel 均成功。
+- 差异审查覆盖新增测试及实际创建／删除调用链，未发现本轮新增问题。测试中的 Git 写操作仅发生在临时仓库；两项用户未跟踪文件保持原样。
+
+本轮为测试覆盖改进，不将既有保护行为称为新产品功能。回滚时仅撤销本轮测试与路线图提交。
+下一步：继续准备 Worktree GC 的失败恢复验收和 Windows 兼容方案；Shell 候选确认后单独应用、验证并交付。
+
+## 维护验证（2026-11-29）
 
 检查跨平台进程清理前，先复现当前 Unix 实现的超时资源残留问题。
 基准 `main` / `4cbcd85` 与远端一致，没有上轮未提交的维护改动。

@@ -173,3 +173,69 @@ def test_remove_worktree_cleans_only_target_checkout_branch_and_task_binding(
     assert (worktree_index.WORKTREE_DIR / "sibling").is_dir()
     assert _git(repo, "branch", "--list", "wt/sibling")
     assert task_utils.load_task(sibling.id).worktree == "sibling"
+
+
+@pytest.mark.parametrize("filename", ["README.md", "untracked.txt"])
+def test_remove_worktree_preserves_uncommitted_files_and_task_binding(
+    git_task_store: tuple[Path, TaskStore], filename: str
+) -> None:
+    repo, _store = git_task_store
+    task = task_utils.create_task("keep local work")
+    assert worktree_index.create_worktree("dirty", task.id).startswith("Worktree 'dirty' created")
+    checkout = worktree_index.WORKTREE_DIR / "dirty"
+    local_file = checkout / filename
+    local_file.write_text("unsaved work\n", encoding="utf-8")
+    registered = _git(repo, "worktree", "list", "--porcelain")
+    revision = _git(repo, "rev-parse", "wt/dirty")
+
+    result = worktree_index.remove_worktree("dirty")
+
+    assert result.startswith("Error: Could not remove worktree:")
+    assert local_file.read_text(encoding="utf-8") == "unsaved work\n"
+    assert _git(repo, "worktree", "list", "--porcelain") == registered
+    assert _git(repo, "rev-parse", "wt/dirty") == revision
+    assert task_utils.load_task(task.id).worktree == "dirty"
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_remove_worktree_preserves_locked_checkout_and_task_binding(
+    git_task_store: tuple[Path, TaskStore], force: bool
+) -> None:
+    repo, _store = git_task_store
+    task = task_utils.create_task("keep locked worktree")
+    assert worktree_index.create_worktree("locked", task.id).startswith("Worktree 'locked' created")
+    checkout = worktree_index.WORKTREE_DIR / "locked"
+    _git(repo, "worktree", "lock", "--reason", "in use", str(checkout))
+    registered = _git(repo, "worktree", "list", "--porcelain")
+    revision = _git(repo, "rev-parse", "wt/locked")
+
+    result = worktree_index.remove_worktree("locked", force=force)
+
+    assert result.startswith("Error: Could not remove worktree:")
+    assert (checkout / "README.md").read_text(encoding="utf-8") == "test\n"
+    assert _git(repo, "worktree", "list", "--porcelain") == registered
+    assert _git(repo, "rev-parse", "wt/locked") == revision
+    assert task_utils.load_task(task.id).worktree == "locked"
+
+
+def test_remove_worktree_can_preserve_branch_with_unmerged_commit(
+    git_task_store: tuple[Path, TaskStore],
+) -> None:
+    repo, _store = git_task_store
+    task = task_utils.create_task("keep committed work")
+    assert worktree_index.create_worktree("saved", task.id).startswith("Worktree 'saved' created")
+    checkout = worktree_index.WORKTREE_DIR / "saved"
+    (checkout / "saved.txt").write_text("branch-only content\n", encoding="utf-8")
+    _git(checkout, "add", "saved.txt")
+    _git(checkout, "commit", "-m", "keep work on the branch")
+    revision = _git(repo, "rev-parse", "wt/saved")
+    assert _git(repo, "rev-list", "HEAD..wt/saved") == revision
+
+    result = worktree_index.remove_worktree("saved", delete_branch=False)
+
+    assert result == "Worktree 'saved' removed successfully"
+    assert not checkout.exists()
+    assert f"worktree {checkout}" not in _git(repo, "worktree", "list", "--porcelain")
+    assert _git(repo, "rev-parse", "wt/saved") == revision
+    assert _git(repo, "show", "wt/saved:saved.txt") == "branch-only content"
+    assert task_utils.load_task(task.id).worktree is None
