@@ -142,6 +142,82 @@ def test_create_worktree_rolls_back_if_task_binding_fails(
     assert task_utils.load_task(task.id).worktree is None
 
 
+@pytest.mark.parametrize("failed_cleanup", ["worktree", "branch"])
+def test_create_worktree_reports_artifacts_when_rollback_fails(
+    git_task_store: tuple[Path, TaskStore],
+    monkeypatch: pytest.MonkeyPatch,
+    failed_cleanup: str,
+) -> None:
+    repo, store = git_task_store
+    task = task_utils.create_task("incomplete rollback")
+    original_task = store.get_path(task.id).read_bytes()
+    real_run_git = worktree_index._run_git
+
+    def fail_save(_task: Task) -> None:
+        raise OSError("disk full")
+
+    def fail_cleanup(args: list[str], cwd: Path | None = None) -> tuple[bool, str]:
+        prefix = ["worktree", "remove"] if failed_cleanup == "worktree" else ["branch", "-D"]
+        if args[:2] == prefix:
+            return False, "injected cleanup failure"
+        return real_run_git(args, cwd)
+
+    monkeypatch.setattr(worktree_index, "save_task", fail_save)
+    monkeypatch.setattr(worktree_index, "_run_git", fail_cleanup)
+
+    result = worktree_index.create_worktree("recovery", task.id)
+
+    assert result.startswith("Partial operation: Could not bind worktree 'recovery'")
+    assert f"{task.id}: disk full" in result
+    assert "Rollback needs manual recovery" in result
+    assert f"{failed_cleanup} removal failed: injected cleanup failure" in result
+    checkout = worktree_index.WORKTREE_DIR / "recovery"
+    registered = _git(repo, "worktree", "list", "--porcelain")
+    if failed_cleanup == "worktree":
+        assert (checkout / "README.md").read_text(encoding="utf-8") == "test\n"
+        assert f"worktree {checkout}" in registered
+        assert "branch removal failed:" in result
+    else:
+        assert not checkout.exists()
+        assert f"worktree {checkout}" not in registered
+    assert _git(repo, "rev-parse", "wt/recovery") == _git(repo, "rev-parse", "HEAD")
+    assert store.get_path(task.id).read_bytes() == original_task
+    assert task_utils.load_task(task.id).worktree is None
+
+
+def test_create_worktree_reports_partial_git_add_without_binding_task(
+    git_task_store: tuple[Path, TaskStore], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, store = git_task_store
+    task = task_utils.create_task("partial add")
+    original_task = store.get_path(task.id).read_bytes()
+    real_run_git = worktree_index._run_git
+
+    def fail_after_add(args: list[str], cwd: Path | None = None) -> tuple[bool, str]:
+        ok, output = real_run_git(args, cwd)
+        if args[:2] == ["worktree", "add"]:
+            assert ok, output
+            return False, "injected failure after checkout"
+        return ok, output
+
+    monkeypatch.setattr(worktree_index, "_run_git", fail_after_add)
+
+    result = worktree_index.create_worktree("partial", task.id)
+
+    checkout = worktree_index.WORKTREE_DIR / "partial"
+    assert result.startswith("Partial operation: git worktree add reported an error")
+    assert f"checkout path '{checkout}'" in result
+    assert "registered Git worktree" in result
+    assert "branch 'wt/partial'" in result
+    assert f"Task {task.id} remains unbound" in result
+    assert "Git error: injected failure after checkout" in result
+    assert (checkout / "README.md").read_text(encoding="utf-8") == "test\n"
+    assert f"worktree {checkout}" in _git(repo, "worktree", "list", "--porcelain")
+    assert _git(repo, "rev-parse", "wt/partial") == _git(repo, "rev-parse", "HEAD")
+    assert store.get_path(task.id).read_bytes() == original_task
+    assert task_utils.load_task(task.id).worktree is None
+
+
 def test_remove_worktree_rejects_invalid_or_missing_name(
     git_task_store: tuple[Path, TaskStore],
 ) -> None:

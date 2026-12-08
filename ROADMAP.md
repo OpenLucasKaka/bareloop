@@ -1,6 +1,6 @@
 # BareLoop Roadmap
 
-> 最后更新：2026-12-01
+> 最后更新：2026-12-08
 
 ## 维护交付约定（2026-11-27）
 
@@ -39,6 +39,7 @@ Python 3.12.15 全量 352 passed in 9.86s，Ruff Lint、格式与 sdist / wheel 
 - [x] `done` **Teammate Shell 调用修复**：移除内部适配器传给 `run_bash` 的无效 `shouldBack` 参数，恢复已分配任务的 Shell 执行；补充真实 Shell 的工作目录和非零退出回归，并用真实函数签名约束测试替身。
 - [x] `done` **Worktree 清理测试隔离**：删除测试统一使用临时 Git 仓库、Worktree 根目录和 Task 存储；验证目标清理及旁边 Worktree 的保留，使整套测试在无 `.git` 的源码副本中也能运行。
 - [x] `done` **Worktree 删除保护回归**：在临时 Git 仓库中验证已跟踪修改、未跟踪文件和手动锁定的工作树不会被误删；显式保留分支时，未合并提交仍可读取，任务绑定正确解除。为后续 GC 提供保护性验收基线，不代表自动清理已实现。
+- [x] `done` **Worktree 创建失败恢复回归**：覆盖 Git 创建留下产物、任务绑定失败后工作树或分支回滚失败三种情况；核对残留目录、Git 注册信息、分支与任务文件，并要求返回明确的部分失败和人工恢复提示。
 - [ ] `planned` **Shell 超时后子进程清理**：已复现主 Shell 退出后子进程仍持锁及强制终止后未回收的问题；已在隔离副本准备候选修复和回归测试，共享实现修改待确认。证据与验收条件见[诊断与方案](docs/maintenance/2026-11-29-shell-timeout-cleanup.md)。
 - [ ] `planned` **Windows / 跨平台终端兼容**：优化不同操作系统下的路径规范化与 PowerShell 终端交互兼容性。
 
@@ -47,7 +48,21 @@ Python 3.12.15 全量 352 passed in 9.86s，Ruff Lint、格式与 sdist / wheel 
 - [ ] `planned` **MCP 远程连接心跳与超时重连**：增强 Streamable HTTP 远程 MCP 服务在断网或波动下的自动重试与弹性恢复。
 - [x] `done` **官方 SWE-bench 评测适配器**：支持标准 Issue 数据集执行、工作区检出与 predictions.jsonl 生成。
 
-## 最近维护验证（2026-12-01）
+## 最近维护验证（2026-12-08）
+
+本轮基于与远端一致的 `c967cba`，仅修改 `tests/test_worktree.py` 和本路线图。
+此前没有未提交的维护改动；Shell 公共实现方案仍待确认。本轮补充 GC 所需的创建失败验收，不启用自动清理。
+
+- 新增 3 个场景：Git 创建成功后报告错误；任务保存失败且工作树回滚失败；任务保存失败且分支回滚失败。
+- 复用 `git_task_store` 的临时真实 Git 仓库，仅在指定故障点注入失败，其余 Git 命令真实执行。逐项验证错误提示、残留目录和注册信息、分支提交及任务文件原始字节，确保没有误报回滚成功或持久化错误绑定。
+- 按 `uv.lock` 离线创建独立 Python 3.12.15 环境，在不含 `.git` 的源码副本中设置独立 `BARELOOP_HOME`：`python -m pytest -q tests/test_worktree.py`，24 passed in 4.48s；`python -m pytest -q`，361 passed in 13.92s。本轮两次测试均未报告警告。
+- 在隔离副本故意屏蔽回滚失败和 Git 残留产物报告，新测试分别产生 2、1 项预期失败。恢复源码并确认与基准一致后执行上述全量回归；这些预期失败用于验证测试有效性。
+- `ruff check .`、`ruff format --check .`、`git diff --check` 通过；`uv build --offline --python 3.12 --out-dir <临时目录>` 的 sdist / wheel 构建通过。未修改依赖或项目 `.venv`。
+- 差异审查覆盖两份文件及创建／回滚调用链，未发现本轮新增问题；两项用户未跟踪文件保持原样。推送后的托管 CI 结果另行核验，不以本地通过代替。
+
+下一步：继续补齐删除阶段的中断恢复与重试验收，再推进 GC 方案；Windows 尚未验证。撤销本轮可对对应测试与路线图提交执行 `git revert`。
+
+## 维护验证（2026-12-01）
 
 本轮只修改 `tests/test_worktree.py` 和本路线图，基于已同步远端的 `9f14e73`。
 Shell 清理候选仍按原方案待确认；本轮继续完成独立的 Worktree 可靠性测试，没有修改公共实现、依赖或公开接口。
