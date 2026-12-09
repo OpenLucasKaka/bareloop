@@ -315,3 +315,46 @@ def test_remove_worktree_can_preserve_branch_with_unmerged_commit(
     assert _git(repo, "rev-parse", "wt/saved") == revision
     assert _git(repo, "show", "wt/saved:saved.txt") == "branch-only content"
     assert task_utils.load_task(task.id).worktree is None
+
+
+@pytest.mark.parametrize("branch_failure", ["unmerged", "locked_ref"])
+def test_remove_worktree_unbinds_task_when_branch_deletion_fails(
+    git_task_store: tuple[Path, TaskStore], branch_failure: str
+) -> None:
+    repo, store = git_task_store
+    task = task_utils.create_task("recover after partial deletion")
+    sibling = task_utils.create_task("keep sibling")
+    assert worktree_index.create_worktree("partial", task.id).startswith("Worktree 'partial'")
+    assert worktree_index.create_worktree("sibling", sibling.id).startswith("Worktree 'sibling'")
+    sibling_state = store.get_path(sibling.id).read_bytes()
+    checkout = worktree_index.WORKTREE_DIR / "partial"
+    branch_lock = repo / ".git" / "refs" / "heads" / "wt" / "partial.lock"
+    if branch_failure == "unmerged":
+        (checkout / "saved.txt").write_text("unmerged work\n", encoding="utf-8")
+        _git(checkout, "add", "saved.txt")
+        _git(checkout, "commit", "-m", "preserve unmerged work")
+    else:
+        branch_lock.write_text("", encoding="utf-8")
+    revision = _git(repo, "rev-parse", "wt/partial")
+
+    try:
+        result = worktree_index.remove_worktree("partial")
+    finally:
+        branch_lock.unlink(missing_ok=True)
+
+    assert result.startswith("Worktree 'partial' removed, but branch deletion failed:")
+    assert not checkout.exists()
+    assert f"worktree {checkout}" not in _git(repo, "worktree", "list", "--porcelain")
+    assert _git(repo, "rev-parse", "wt/partial") == revision
+    if branch_failure == "unmerged":
+        assert _git(repo, "show", "wt/partial:saved.txt") == "unmerged work"
+    assert store.get_path(sibling.id).read_bytes() == sibling_state
+    assert (worktree_index.WORKTREE_DIR / "sibling" / "README.md").read_text() == "test\n"
+    assert worktree_index.remove_worktree("partial") == "Error: Worktree 'partial' does not exist"
+    assert _git(repo, "rev-parse", "wt/partial") == revision
+    assert task_utils.load_task(task.id).worktree is None
+    assert worktree_index.task_worktree_cwd(task_utils.load_task(task.id)) == (repo.resolve(), None)
+    assert worktree_index.create_worktree("replacement", task.id).startswith(
+        "Worktree 'replacement' created"
+    )
+    assert task_utils.load_task(task.id).worktree == "replacement"

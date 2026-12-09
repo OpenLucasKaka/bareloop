@@ -273,17 +273,20 @@ def remove_worktree(name: str, force: bool = False, delete_branch: bool = True) 
         if not ok:
             return f"Error: Could not remove worktree: {output}"
 
+        result = f"Worktree '{name}' removed successfully"
         if delete_branch:
             branch_exists, _ = _run_git(["show-ref", "--verify", "--quiet", f"refs/heads/{branch}"])
             if branch_exists:
                 branch_flag = "-D" if force else "-d"
                 ok_branch, branch_output = _run_git(["branch", branch_flag, branch])
                 if not ok_branch:
-                    return f"Worktree '{name}' removed, but branch deletion failed: {branch_output}"
+                    result = (
+                        f"Worktree '{name}' removed, but branch deletion failed: {branch_output}"
+                    )
 
         for task in list_tasks():
             if task.worktree == name:
                 task.worktree = None
                 save_task(task)
 
-    return f"Worktree '{name}' removed successfully"
+    return result
