@@ -1,6 +1,6 @@
 # BareLoop Roadmap
 
-> 最后更新：2026-12-09
+> 最后更新：2026-12-10
 
 ## 维护交付约定（2026-11-27）
 
@@ -36,6 +36,7 @@ Python 3.12.15 全量 352 passed in 9.86s，Ruff Lint、格式与 sdist / wheel 
 - [x] `done` **macOS CI 回归配置**：保留现有 Ubuntu 任务及触发条件，新增独立的 macOS / Python 3.12 全量测试任务；使用锁定依赖安装。本地 macOS 验证通过，GitHub 托管 runner 尚待推送后验证，不代表 Windows 已受支持。
 - [x] `done` **CI 格式与打包检查**：在 Ubuntu 任务中补充 `ruff format --check .` 和 `uv build`，将开发文档要求的格式校验、sdist / wheel 构建纳入 CI；复用现有工具，不新增依赖。
 - [x] `done` **Task 文件锁进程回归基线**：使用独立 spawn 进程验证持锁互斥、正常退出嵌套锁、锁内异常和进程突然退出后的释放；正常／异常场景在持锁进程仍存活时检查释放，防止进程退出掩盖缺失的解锁逻辑。当前覆盖 Unix `fcntl` 行为，不代表 Windows 支持已完成。
+- [x] `done` **Task 保存失败回归保护**：在临时存储中模拟写入中途失败和文件替换失败，验证原任务及其他任务文件不变、错误继续传递、临时文件清理，以及恢复后的重试保存。为 Worktree 任务解绑失败恢复提供存储层验收基线。
 - [x] `done` **Teammate Shell 调用修复**：移除内部适配器传给 `run_bash` 的无效 `shouldBack` 参数，恢复已分配任务的 Shell 执行；补充真实 Shell 的工作目录和非零退出回归，并用真实函数签名约束测试替身。
 - [x] `done` **Worktree 清理测试隔离**：删除测试统一使用临时 Git 仓库、Worktree 根目录和 Task 存储；验证目标清理及旁边 Worktree 的保留，使整套测试在无 `.git` 的源码副本中也能运行。
 - [x] `done` **Worktree 删除保护回归**：在临时 Git 仓库中验证已跟踪修改、未跟踪文件和手动锁定的工作树不会被误删；显式保留分支时，未合并提交仍可读取，任务绑定正确解除。为后续 GC 提供保护性验收基线，不代表自动清理已实现。
@@ -49,7 +50,21 @@ Python 3.12.15 全量 352 passed in 9.86s，Ruff Lint、格式与 sdist / wheel 
 - [ ] `planned` **MCP 远程连接心跳与超时重连**：增强 Streamable HTTP 远程 MCP 服务在断网或波动下的自动重试与弹性恢复。
 - [x] `done` **官方 SWE-bench 评测适配器**：支持标准 Issue 数据集执行、工作区检出与 predictions.jsonl 生成。
 
-## 最近维护验证（2026-12-09）
+## 最近维护验证（2026-12-10）
+
+本轮基于与远端一致的 `8403593`，没有遗留的未提交维护改动。
+沿任务存储失败恢复方向，补充 `tests/test_task_system.py` 的两项参数化回归并更新本路线图。
+这是既有原子保存行为的测试覆盖改进，未改变生产代码、依赖或公开接口。
+
+- 临时文件写入一半后注入 `ENOSPC`，以及临时文件写完后在替换步骤注入 `EACCES`；验证原异常传递、原任务字节和 Worktree 绑定不变、依赖它的其他任务不变、无临时文件残留，撤销故障后更新可正确保存。
+- 复用 Python 3.12.15 环境，在 `git archive` 导出的源码副本中设置独立 `BARELOOP_HOME`：`python -m pytest -q tests/test_task_system.py`，24 passed in 1.86s；`python -m pytest -q`，365 passed in 13.32s。两次均有 2 条既有 `importlib.metadata` 弃用警告，未屏蔽。
+- 内存中分别模拟“直接覆盖原文件”和“省略临时文件清理”，新增两例对每个错误变体均产生 2 项预期失败。前者识别原文件损坏或替换错误未传播，后者识别临时文件残留。直接覆盖实验首版误保留临时替换步骤，失败在准备阶段，未作为有效证据；更正实验后才核对上述断言。主仓库和隔离副本的生产源码未被修改。
+- `ruff check .`、`ruff format --check .`、`git diff --check` 和 `uv build --offline --python 3.12 --out-dir <临时目录>` 均通过，101 个 Python 文件格式合规，sdist / wheel 构建成功。推送后单独核验新提交的远端 SHA 与 Ubuntu / macOS CI。
+- 测试复用现有临时存储 fixture，未启动真实 Agent、调用模型或连接共享服务；两项用户未跟踪文件保持原样。
+
+下一步：基于这份存储层基线设计 Worktree 删除后解绑写入失败的恢复方案。本轮不代表跨 Git / TaskStore 操作已具备事务或重试恢复，也未验证磁盘断电持久性、清理步骤自身失败或 Windows。撤销本轮可对对应测试与路线图提交执行 `git revert`。
+
+## 维护验证（2026-12-09）
 
 本轮基于与远端一致的 `393f83e`，检查删除阶段的失败恢复。
 确认分支未合并或引用锁定时，工作树已删除，但函数提前返回，跳过任务解绑；

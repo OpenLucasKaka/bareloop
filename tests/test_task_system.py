@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -59,6 +60,58 @@ def test_store_create_save_load_and_list(task_store: TaskStore) -> None:
     task_store.save(second)
 
     assert task_store.load(second.id) == second
+    assert not list(task_store.directory.glob("*.tmp"))
+
+
+@pytest.mark.parametrize("failure_point", ["partial_write", "replace"])
+def test_save_failure_preserves_tasks_and_allows_retry(
+    task_store: TaskStore, monkeypatch: pytest.MonkeyPatch, failure_point: str
+) -> None:
+    task = task_store.create("keep original")
+    task.worktree = "active"
+    task_store.save(task)
+    sibling = task_store.create("keep sibling", blocked_by=[task.id])
+    path = task_store.get_path(task.id)
+    sibling_path = task_store.get_path(sibling.id)
+    original = path.read_bytes()
+    sibling_original = sibling_path.read_bytes()
+    task.subject = "updated after retry"
+    task.worktree = None
+    failure = OSError(
+        errno.ENOSPC if failure_point == "partial_write" else errno.EACCES,
+        "injected task save failure",
+    )
+    real_write_text = Path.write_text
+
+    def fail_write(target: Path, data: str, *, encoding: str) -> None:
+        real_write_text(target, data[: len(data) // 2], encoding=encoding)
+        raise failure
+
+    def fail_replace(source: Path, destination: Path) -> None:
+        assert destination == path
+        assert path.read_bytes() == original
+        assert json.loads(source.read_text(encoding="utf-8")) == asdict(task)
+        raise failure
+
+    with monkeypatch.context() as patch:
+        if failure_point == "partial_write":
+            patch.setattr(Path, "write_text", fail_write)
+        else:
+            patch.setattr(task_model.os, "replace", fail_replace)
+        with pytest.raises(OSError) as error:
+            task_store.save(task)
+
+    assert error.value is failure
+    assert path.read_bytes() == original
+    assert sibling_path.read_bytes() == sibling_original
+    assert task_store.load(task.id).worktree == "active"
+    assert not list(task_store.directory.glob("*.tmp"))
+
+    task_store.save(task)
+
+    assert task_store.load(task.id) == task
+    assert sibling_path.read_bytes() == sibling_original
+    assert {item.id for item in task_store.list()} == {task.id, sibling.id}
     assert not list(task_store.directory.glob("*.tmp"))
 
 
