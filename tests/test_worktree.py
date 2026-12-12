@@ -229,6 +229,80 @@ def test_remove_worktree_rejects_invalid_or_missing_name(
     assert _git(repo, "worktree", "list", "--porcelain") == registered
 
 
+@pytest.mark.parametrize("force", [False, True])
+def test_remove_worktree_rejects_symlink_to_external_checkout(
+    git_task_store: tuple[Path, TaskStore], force: bool
+) -> None:
+    repo, store = git_task_store
+    task = task_utils.create_task("preserve moved checkout")
+    assert worktree_index.create_worktree("linked", task.id).startswith("Worktree 'linked'")
+    checkout = worktree_index.WORKTREE_DIR / "linked"
+    moved = repo.parent / "moved-checkout"
+    _git(repo, "worktree", "move", str(checkout), str(moved))
+    checkout.symlink_to(moved, target_is_directory=True)
+    registered = _git(repo, "worktree", "list", "--porcelain")
+    revision = _git(repo, "rev-parse", "wt/linked")
+    original_task = store.get_path(task.id).read_bytes()
+
+    result = worktree_index.remove_worktree("linked", force=force)
+
+    assert checkout.is_symlink()
+    assert (moved / "README.md").read_text(encoding="utf-8") == "test\n"
+    assert _git(repo, "worktree", "list", "--porcelain") == registered
+    assert _git(repo, "rev-parse", "wt/linked") == revision
+    assert store.get_path(task.id).read_bytes() == original_task
+    assert result == "Error: Invalid worktree name: linked"
+
+
+@pytest.mark.parametrize("force", [False, True])
+@pytest.mark.parametrize("failure_kind", ["timeout", "permission"])
+def test_remove_worktree_stops_when_registry_read_fails(
+    git_task_store: tuple[Path, TaskStore],
+    monkeypatch: pytest.MonkeyPatch,
+    force: bool,
+    failure_kind: str,
+) -> None:
+    repo, store = git_task_store
+    task = task_utils.create_task("preserve checkout on registry failure")
+    assert worktree_index.create_worktree("guarded", task.id).startswith("Worktree 'guarded'")
+    checkout = worktree_index.WORKTREE_DIR / "guarded"
+    registered = _git(repo, "worktree", "list", "--porcelain")
+    revision = _git(repo, "rev-parse", "wt/guarded")
+    original_task = store.get_path(task.id).read_bytes()
+    registry_command = ["git", "worktree", "list", "--porcelain"]
+    failure = (
+        subprocess.TimeoutExpired(registry_command, 60)
+        if failure_kind == "timeout"
+        else PermissionError("injected Git registry read failure")
+    )
+    real_run = subprocess.run
+
+    def fail_registry(command: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
+        if command == registry_command:
+            raise failure
+        return real_run(command, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(worktree_index.subprocess, "run", fail_registry)
+        result = worktree_index.remove_worktree("guarded", force=force)
+
+    assert (checkout / "README.md").read_text(encoding="utf-8") == "test\n"
+    assert _git(repo, "worktree", "list", "--porcelain") == registered
+    assert _git(repo, "rev-parse", "wt/guarded") == revision
+    assert store.get_path(task.id).read_bytes() == original_task
+    assert result == (
+        f"Error: cannot read Git worktree registry: {type(failure).__name__}: {failure}"
+    )
+
+    assert worktree_index.remove_worktree("guarded", force=force) == (
+        "Worktree 'guarded' removed successfully"
+    )
+    assert not checkout.exists()
+    assert f"worktree {checkout}" not in _git(repo, "worktree", "list", "--porcelain")
+    assert _git(repo, "branch", "--list", "wt/guarded") == ""
+    assert task_utils.load_task(task.id).worktree is None
+
+
 def test_remove_worktree_cleans_only_target_checkout_branch_and_task_binding(
     git_task_store: tuple[Path, TaskStore],
 ) -> None:
