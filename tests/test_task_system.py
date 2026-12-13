@@ -63,6 +63,58 @@ def test_store_create_save_load_and_list(task_store: TaskStore) -> None:
     assert not list(task_store.directory.glob("*.tmp"))
 
 
+@pytest.mark.parametrize(
+    "failure_kind", ["invalid_json", "non_object", "id_mismatch", "invalid_status", "unreadable"]
+)
+def test_list_rejects_unreadable_or_invalid_tasks_and_recovers(
+    task_store: TaskStore, monkeypatch: pytest.MonkeyPatch, failure_kind: str
+) -> None:
+    healthy, damaged = sorted(
+        [task_store.create("first"), task_store.create("second")], key=lambda task: task.id
+    )
+    damaged.worktree = "keep-binding"
+    task_store.save(damaged)
+    path = task_store.get_path(damaged.id)
+    healthy_path = task_store.get_path(healthy.id)
+    original = path.read_bytes()
+    healthy_original = healthy_path.read_bytes()
+    payloads = {
+        "invalid_json": "{broken",
+        "non_object": "[]",
+        "id_mismatch": json.dumps({**asdict(damaged), "id": healthy.id}),
+        "invalid_status": json.dumps({**asdict(damaged), "status": "unknown"}),
+        "unreadable": original.decode("utf-8"),
+    }
+    path.write_text(payloads[failure_kind], encoding="utf-8")
+    damaged_content = path.read_bytes()
+    failure = PermissionError(errno.EACCES, "injected task read failure")
+    real_read_text = Path.read_text
+
+    def fail_read(target: Path, *args, **kwargs) -> str:
+        if target == path:
+            raise failure
+        return real_read_text(target, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        if failure_kind == "unreadable":
+            patch.setattr(Path, "read_text", fail_read)
+        expected = PermissionError if failure_kind == "unreadable" else ValueError
+        with pytest.raises(expected) as error:
+            task_utils.list_tasks()
+
+    if failure_kind == "unreadable":
+        assert error.value is failure
+    assert path.read_bytes() == damaged_content
+    assert healthy_path.read_bytes() == healthy_original
+    assert task_utils.load_task(healthy.id) == healthy
+
+    path.write_bytes(original)
+
+    assert task_utils.list_tasks() == [healthy, damaged]
+    assert path.read_bytes() == original
+    assert healthy_path.read_bytes() == healthy_original
+
+
 @pytest.mark.parametrize("failure_point", ["partial_write", "replace"])
 def test_save_failure_preserves_tasks_and_allows_retry(
     task_store: TaskStore, monkeypatch: pytest.MonkeyPatch, failure_point: str
