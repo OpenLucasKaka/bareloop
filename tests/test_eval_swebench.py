@@ -5,6 +5,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from bareloop.eval.swebench import (
     SWEBenchInstance,
     extract_git_patch,
@@ -27,6 +29,12 @@ def _init_git_repo(path: Path) -> str:
         check=True,
         capture_output=True,
     )
+    subprocess.run(
+        ["git", "config", "--local", "commit.gpgSign", "false"],
+        cwd=path,
+        check=True,
+        capture_output=True,
+    )
     (path / "file.py").write_text("def hello():\n    return False\n", encoding="utf-8")
     subprocess.run(["git", "add", "."], cwd=path, check=True, capture_output=True)
     subprocess.run(["git", "commit", "-m", "init"], cwd=path, check=True, capture_output=True)
@@ -34,6 +42,40 @@ def _init_git_repo(path: Path) -> str:
         ["git", "rev-parse", "HEAD"], cwd=path, check=True, capture_output=True, text=True
     ).stdout.strip()
     return commit
+
+
+def test_init_git_repo_ignores_global_signing_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = tmp_path / "signing.gitconfig"
+    for key, value in [
+        ("commit.gpgSign", "true"),
+        ("gpg.format", "openpgp"),
+        ("gpg.program", str(tmp_path / "missing-test-signer")),
+    ]:
+        subprocess.run(
+            ["git", "config", "--file", str(config), key, value],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+        )
+    original_config = config.read_bytes()
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    commit = _init_git_repo(repo)
+
+    content = subprocess.run(
+        ["git", "show", f"{commit}:file.py"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    assert content == "def hello():\n    return False\n"
+    assert config.read_bytes() == original_config
 
 
 def test_load_sample_instances() -> None:

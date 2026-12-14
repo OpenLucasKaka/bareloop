@@ -24,6 +24,7 @@ def git_task_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Pat
     _git(repo, "init")
     _git(repo, "config", "user.email", "bareloop@example.invalid")
     _git(repo, "config", "user.name", "BareLoop Test")
+    _git(repo, "config", "--local", "commit.gpgSign", "false")
     (repo / "README.md").write_text("test\n", encoding="utf-8")
     _git(repo, "add", "README.md")
     _git(repo, "commit", "-m", "initial")
@@ -110,6 +111,30 @@ def test_create_worktree_binds_task_in_real_git_repository(
     assert task_utils.load_task(task.id).worktree == "feature"
     assert _git(repo, "branch", "--show-current") != "wt/feature"
     assert "wt/feature" in _git(repo, "branch", "--list", "wt/feature")
+
+
+def test_worktree_commits_ignore_global_signing_settings(
+    git_task_store: tuple[Path, TaskStore], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, _store = git_task_store
+    config = repo.parent / "signing.gitconfig"
+    for key, value in [
+        ("commit.gpgSign", "true"),
+        ("gpg.format", "openpgp"),
+        ("gpg.program", str(repo.parent / "missing-test-signer")),
+    ]:
+        _git(repo, "config", "--file", str(config), key, value)
+    original_config = config.read_bytes()
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    task = task_utils.create_task("commit without personal signing key")
+    assert worktree_index.create_worktree("unsigned", task.id).startswith("Worktree 'unsigned'")
+    checkout = worktree_index.WORKTREE_DIR / "unsigned"
+
+    _git(checkout, "commit", "--allow-empty", "-m", "test commit without signing")
+
+    assert _git(checkout, "log", "-1", "--format=%s") == "test commit without signing"
+    assert config.read_bytes() == original_config
 
 
 def test_create_worktree_returns_error_for_invalid_or_missing_task(

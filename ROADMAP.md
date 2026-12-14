@@ -1,6 +1,6 @@
 # BareLoop Roadmap
 
-> 最后更新：2026-12-13
+> 最后更新：2026-12-14
 
 ## 维护交付约定（2026-11-27）
 
@@ -40,6 +40,7 @@ Python 3.12.15 全量 352 passed in 9.86s，Ruff Lint、格式与 sdist / wheel 
 - [x] `done` **Task 读取异常回归保护**：覆盖已枚举任务文件的损坏 JSON、非对象内容、ID 不匹配、无效状态和读取权限异常；要求列表明确报错，保留文件及其他任务，人工修复后恢复完整列表与原绑定。不代表目录枚举权限问题已经修复。
 - [x] `done` **Teammate Shell 调用修复**：移除内部适配器传给 `run_bash` 的无效 `shouldBack` 参数，恢复已分配任务的 Shell 执行；补充真实 Shell 的工作目录和非零退出回归，并用真实函数签名约束测试替身。
 - [x] `done` **Worktree 清理测试隔离**：删除测试统一使用临时 Git 仓库、Worktree 根目录和 Task 存储；验证目标清理及旁边 Worktree 的保留，使整套测试在无 `.git` 的源码副本中也能运行。
+- [x] `done` **测试 Git 提交签名隔离**：Worktree 与 SWE-bench 的临时仓库在首次提交前设置仓库级 `commit.gpgSign=false`，避免继承个人全局签名设置；真实 Git 回归覆盖初始提交和 Worktree 后续提交，并验证临时全局配置不变。
 - [x] `done` **Worktree 删除保护回归**：在临时 Git 仓库中验证已跟踪修改、未跟踪文件和手动锁定的工作树不会被误删；显式保留分支时，未合并提交仍可读取，任务绑定正确解除。补充普通／强制删除下的目录外符号链接与 Git 注册表读取故障保护，验证故障解除后可正常重试。为后续 GC 提供保护性验收基线，不代表自动清理已实现。
 - [x] `done` **Worktree 创建失败恢复回归**：覆盖 Git 创建留下产物、任务绑定失败后工作树或分支回滚失败三种情况；核对残留目录、Git 注册信息、分支与任务文件，并要求返回明确的部分失败和人工恢复提示。
 - [x] `done` **Worktree 部分删除后的任务解绑**：工作树删除成功但分支删除失败时，保留原有错误提示并完成任务解绑；两项真实 Git 回归覆盖未合并分支和引用锁，确认保留分支内容、旁边工作树和任务文件。见[修复报告](docs/maintenance/2026-12-09-worktree-partial-removal.md)。
@@ -52,7 +53,28 @@ Python 3.12.15 全量 352 passed in 9.86s，Ruff Lint、格式与 sdist / wheel 
 - [ ] `planned` **MCP 远程连接心跳与超时重连**：增强 Streamable HTTP 远程 MCP 服务在断网或波动下的自动重试与弹性恢复。
 - [x] `done` **官方 SWE-bench 评测适配器**：支持标准 Issue 数据集执行、工作区检出与 predictions.jsonl 生成。
 
-## 最近维护验证（2026-12-13）
+## 最近维护验证（2026-12-14）
+
+本轮基于与远端一致的 `29e6683`，没有未提交的上轮维护改动。
+修改两份测试文件及本路线图，修复测试设施受个人 Git 签名设置影响的问题；
+生产源码、依赖、用户 Git 配置及两项用户未跟踪文件均保持原样。
+
+### Bug 修复报告
+
+- **现象**：macOS / Python 3.12.15 下，进程启动前通过专用临时 `GIT_CONFIG_GLOBAL` 启用 `commit.gpgSign=true`，并将签名程序指向不存在的临时路径。基准两项既有测试得到 1 failed、1 error，首次 Git 提交返回 128，原始错误包含 `gpg failed to sign the data` 和 `fatal: failed to write commit object`。
+- **根因（已确认）**：`git show 29e6683` 确认 `git_task_store` 与 `_init_git_repo` 只设置作者信息，随后直接提交；没有覆盖继承的全局签名设置。临时仓库中的 `git config --show-origin --get commit.gpgSign` 显示该设置来自专用临时全局配置，直接捕获的 Git stderr 确认提交试图调用不存在的签名程序。测试初始化因此依赖个人签名环境。
+- **修复**：两个初始化入口在首次提交前执行 `git config --local commit.gpgSign false`，仅影响各自临时仓库及共享其配置的 Worktree。未采用逐条提交追加参数的方案，避免遗漏后续提交；未新增公共 fixture、依赖或修改用户全局设置。
+- **验证**：新增两项真实 Git 回归，在旧初始化代码下均失败（2 failed、38 deselected），分别覆盖 SWE-bench 初始提交和 Worktree 后续提交；修复后相关测试 40 passed in 4.37s。两例均核验实际提交结果及临时全局配置原始字节不变。
+- **完整检查**：按原 `uv.lock` 离线创建 Python 3.12.15 环境，在无 `.git` 的源码副本中设置独立 `BARELOOP_HOME`、`PYTHONPATH=src`；进程启动前注入上述强制签名配置和 `GIT_CONFIG_NOSYSTEM=1`，执行 `python -m pytest -q`：378 passed in 14.94s，无警告。`ruff check .`、`ruff format --check .`、`git diff --check` 和离线 sdist / wheel 构建通过，102 个 Python 文件格式合规。项目 `.venv` 未改。
+- **审查**：独立只读审查核对两份测试文件摘要、基准根因及实际 Git 调用，未发现问题；独立复现基准 SWE-bench 签名失败，强制签名配置下相关测试 40 passed in 5.30s，Ruff 及格式通过。审查前后用户与项目 Git 配置摘要一致。
+- **失败记录**：上述基准与新增测试的红灯均为预期复现。首次诊断脚本试图从 pytest traceback 提取 Git stderr，因输出未包含 stderr 而断言失败；改为直接调用基准初始化函数并捕获 `CalledProcessError.stderr` 后取得原始错误。该直接诊断导入产生非终端提示，正式测试没有警告；最终项目检查无失败。
+- **同类排查**：搜索全部测试中的真实 Git 初始化及提交调用，只有这两个初始化入口；已有 Worktree 后续提交均复用修复后的 fixture。未扩大到生产 Git 操作、hooks 或环境变量对仓库配置的强制覆盖，不承诺隔离所有个人 Git 设置。
+- **预防**：新增真实提交回归保留全局强制签名条件，用不可用的临时签名程序暴露隔离退化；不调用真实密钥或签名服务。
+- **回滚**：对本轮三文件的独立提交执行 `git revert <本轮提交 SHA>`。本轮没有用户环境变更，无需还原全局 Git 设置。
+
+下一步：已有 Worktree 解绑重试候选仍待确认，确认后单独应用并验证，再处理 TaskStore 目录枚举错误。本轮未验证 Windows、未启动真实 Agent 或调用模型；推送后另行核验新提交的远端 SHA 与 Ubuntu／macOS CI。
+
+## 维护验证（2026-12-13）
 
 本轮基于与远端一致的 `40cb570`，没有未提交的上轮维护改动。
 只补充 `tests/test_task_system.py` 的五项读取异常回归，并更新本路线图。
