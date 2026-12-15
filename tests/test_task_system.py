@@ -46,6 +46,61 @@ def test_task_lock_is_a_nested_context_manager(
     assert not hasattr(task_model._task_store_state, "depth")
 
 
+@pytest.mark.parametrize("failure_point", ["open", "acquire", "interrupted"])
+def test_lock_acquisition_failure_preserves_task_and_allows_retry(
+    task_store: TaskStore, monkeypatch: pytest.MonkeyPatch, failure_point: str
+) -> None:
+    task = task_store.create("original")
+    task.worktree = "keep-binding"
+    task_store.save(task)
+    path = task_store.get_path(task.id)
+    original = path.read_bytes()
+    task.subject = "saved after retry"
+    failure = (
+        KeyboardInterrupt("injected lock interruption")
+        if failure_point == "interrupted"
+        else PermissionError(errno.EACCES, "injected lock acquisition failure")
+    )
+    real_open = Path.open
+    real_flock = task_model.fcntl.flock
+    opened = []
+
+    def open_lock(target: Path, *args, **kwargs):
+        if target == task_model.TASK_LOCK_PATH and failure_point == "open":
+            raise failure
+        handle = real_open(target, *args, **kwargs)
+        if target == task_model.TASK_LOCK_PATH:
+            opened.append(handle)
+        return handle
+
+    def fail_acquire(fd: int, operation: int) -> None:
+        if operation == task_model.fcntl.LOCK_EX:
+            raise failure
+        real_flock(fd, operation)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", open_lock)
+        patch.setattr(task_model.fcntl, "flock", fail_acquire)
+        with pytest.raises(type(failure)) as error:
+            task_utils.save_task(task)
+
+    assert error.value is failure
+    assert path.read_bytes() == original
+    assert len(opened) == (0 if failure_point == "open" else 1)
+    assert all(handle.closed for handle in opened)
+    assert not list(task_store.directory.glob("*.tmp"))
+
+    with task_model.task_lock():
+        with task_model.TASK_LOCK_PATH.open("a+") as probe, pytest.raises(BlockingIOError):
+            real_flock(probe.fileno(), task_model.fcntl.LOCK_EX | task_model.fcntl.LOCK_NB)
+        task_utils.save_task(task)
+
+    with task_model.TASK_LOCK_PATH.open("a+") as probe:
+        real_flock(probe.fileno(), task_model.fcntl.LOCK_EX | task_model.fcntl.LOCK_NB)
+        real_flock(probe.fileno(), task_model.fcntl.LOCK_UN)
+    assert task_utils.load_task(task.id) == task
+
+
 def test_store_create_save_load_and_list(task_store: TaskStore) -> None:
     first = task_store.create("first")
     second = task_store.create("second", "details", [first.id, first.id])
