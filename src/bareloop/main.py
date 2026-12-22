@@ -237,7 +237,7 @@ def create_session() -> None:
     _scan_skills()
     had_teammates = False
     tw = TraceWriter()
-    goal_controller = create_goal_controller()
+    goal_controller: GoalController | None = None
     messages: list[dict[str, Any]] = [{"role": "system", "content": build_system()}]
     stats = CliSessionStats()
     start_cron_scheduler(messages, tw, stats.record)
@@ -245,14 +245,19 @@ def create_session() -> None:
     mode = DEFAULT_MODE
     while True:
         try:
-            previous_mode = mode
             kind, input_prompt, mode = asyncio.run(wait_for_cli_event(mode))
 
-            if mode != previous_mode:
-                if mode == AgentMode.GOAL:
-                    goal_controller.enter_goal_mode()
-                else:
-                    goal_controller.leave_goal_mode()
+            if mode == AgentMode.GOAL and goal_controller is None:
+                try:
+                    goal_controller = create_goal_controller()
+                except ValueError as error:
+                    print(f"Cannot enter Goal mode: {error}")
+                    mode = AgentMode.NORMAL
+                    continue
+                goal_controller.enter_goal_mode()
+            elif mode == AgentMode.NORMAL and goal_controller is not None:
+                goal_controller.leave_goal_mode()
+                goal_controller = None
 
             if kind == "next":
                 continue

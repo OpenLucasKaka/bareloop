@@ -214,6 +214,14 @@ def execute_agent_loop(
     final_output = ""
     telemetry = RunTelemetry()
     turn_ui = AgentTurnUI(enabled=enable_loading and print_output)
+    goal = (
+        goal_controller
+        if enable_goal_gate
+        and mode == AgentMode.GOAL
+        and goal_controller is not None
+        and goal_controller.active is not None
+        else None
+    )
 
     if collect_cron_jobs and trace is not None:
         trace.write(event_type="收集定时任务", data=collect_cron_jobs)
@@ -237,7 +245,24 @@ def execute_agent_loop(
                     return res
         return trigger_hook(event, *args)
 
+    def _blocked_goal(reason: str) -> LoopExecutionResult:
+        turn_ui.finish_turn()
+        if print_output:
+            logger.warning(f"[goal blocked] {reason}")
+        return LoopExecutionResult(
+            completed=False,
+            final_output=final_output,
+            tool_calls=tool_calls,
+            rounds=rounds,
+            error=reason,
+            model=model,
+            telemetry=telemetry,
+            termination=RunTermination.GOAL_BLOCKED,
+        )
+
     while True:
+        if goal is not None and (limit := goal.budget_stop(next_round=True)):
+            return _blocked_goal(limit.reason)
         if max_rounds is not None and rounds >= max_rounds:
             turn_ui.finish_turn()
             return LoopExecutionResult(
@@ -367,12 +392,11 @@ def execute_agent_loop(
                             )
                         )
                         raise
-                telemetry.provider_calls.append(
-                    ProviderCallMetric.succeeded_call(
-                        (perf_counter() - provider_started_at) * 1000,
-                        getattr(response, "usage", None),
-                    )
+                provider_call = ProviderCallMetric.succeeded_call(
+                    (perf_counter() - provider_started_at) * 1000,
+                    getattr(response, "usage", None),
                 )
+                telemetry.provider_calls.append(provider_call)
                 choices = getattr(response, "choices", None)
                 choice = choices[0] if choices else None
                 message = getattr(choice, "message", None) or getattr(response, "message", None)
@@ -404,6 +428,11 @@ def execute_agent_loop(
             "content": message.content or "",
         }
         final_output = assistant_message["content"]
+        if goal is not None and (limit := goal.record_worker_response(provider_call)):
+            # Never leave an unexecuted tool request without matching results in the history.
+            if not response_tool_calls:
+                messages.append(assistant_message)
+            return _blocked_goal(limit.reason)
         if response_tool_calls:
             assistant_message["tool_calls"] = [
                 {
@@ -434,35 +463,18 @@ def execute_agent_loop(
                     telemetry=telemetry,
                     termination=RunTermination.PROVIDER_ERROR,
                 )
-            if (
-                enable_goal_gate
-                and mode == AgentMode.GOAL
-                and goal_controller is not None
-                and goal_controller.active is not None
-            ):
-                decision = stop_goal_gate(goal_controller, deepcopy(messages))
+            if goal is not None:
+                decision = stop_goal_gate(goal, deepcopy(messages))
                 if not decision.ok and not decision.impossible:
                     continuation = {
                         "role": "user",
-                        "content": goal_controller.continuation_message(decision.reason),
+                        "content": goal.continuation_message(decision.reason),
                     }
                     messages.append(continuation)
                     memory_evidence_messages.append(deepcopy(continuation))
                     continue
                 if not decision.ok:
-                    turn_ui.finish_turn()
-                    if print_output:
-                        logger.warning(f"[goal blocked] {decision.reason}")
-                    return LoopExecutionResult(
-                        completed=False,
-                        final_output=final_output,
-                        tool_calls=tool_calls,
-                        rounds=rounds,
-                        error=decision.reason,
-                        model=model,
-                        telemetry=telemetry,
-                        termination=RunTermination.GOAL_BLOCKED,
-                    )
+                    return _blocked_goal(decision.reason)
             hook_tool_count = (
                 _fire_hook("Stop", messages) if enable_finalizers and enable_hooks else None
             )

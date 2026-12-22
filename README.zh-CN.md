@@ -50,7 +50,7 @@ BareLoop 是一个紧凑的 Coding Agent Runtime，使用清晰的 Python 代码
 | Agent Team | 实验性 | Teammate、JSONL 邮箱、Plan Review 与关闭协议 |
 | Skills | 实验性 | 从 `.bareloop/skills/` 发现并按需加载 Skill |
 | Cron | 实验性 | 五段表达式校验、持久化队列、共享 Session 投递及确认/重试处理 |
-| Goal/Session | 开发中 | 已有状态模型，公开 Session 生命周期尚未完成 |
+| Goal/Session | 开发中 | CLI 的 Goal 模式支持独立评估与可选预算，公开 Session 生命周期尚未完成 |
 
 ## 整体运行流程
 
@@ -236,12 +236,27 @@ BareLoop 先尝试本地地址，再尝试配置的 `MCP_REMOTE_URL`；发现的
 | `TOKENIZER_MODEL` | 是 | Transformers Tokenizer，用于估算上下文大小 |
 | `FALLBACK_MODEL` | 否 | 预留的 Fallback Model 标识，目前未接入路由 |
 | `MLX_MODEL` | 否 | 预留的本地 MLX Model 标识，目前未接入路由 |
+| `BARELOOP_GOAL_MAX_ROUNDS` | 否 | Goal 模式下每次用户直接输入允许的 Worker 轮数，包含请求工具的轮次 |
+| `BARELOOP_GOAL_MAX_TOKENS` | 否 | Worker 和内置 Evaluator 共用的 Token 预算，按 Provider 返回的用量计算 |
 | `BARELOOP_ENABLE_MCP` | 否 | MCP Client 工具发现，默认 `true`；设为 `false`、`0`、`no` 或 `off` 可跳过（不区分大小写） |
 | `MCP_LOCAL_URL` | 否 | 本地 MCP 地址，默认 `http://127.0.0.1:8000/mcp` |
 | `MCP_REMOTE_URL` | 否 | 远程 MCP 备用地址 |
 | `MCP_REMOTE_TOKEN` | 否 | 远程 MCP Bearer Token |
 | `MCP_HOST` | 否 | 内置 MCP Server Host，默认 `127.0.0.1` |
 | `MCP_PORT` | 否 | 内置 MCP Server Port，默认 `8000` |
+
+### Goal 模式预算
+
+用 `/mode` 选择 **Goal**。首次输入设定目标，后续用户反馈会重置两项预算，但不替换原目标。
+自动续跑不会重置预算。两项上限可分别设置为正整数，留空则不增加限制。原有连续 8 次评估
+未通过的保护机制仍然生效。Normal 模式不使用这两项预算。
+
+最后一轮 Worker 的答案仍可接受评估。若评估要求继续工作但轮数已用尽，则返回 `goal_blocked`。
+
+**每次 Worker 或 Evaluator 返回响应后**，按 `usage.total_tokens` 或同时返回的输入、输出
+Token 数之和累计用量。已发出的请求可能超出预算，这不是单次生成上限。设置 Token 预算后，
+若用量缺失、达到或超过上限，将返回 `goal_blocked`，不判定目标完成，也不发起下一次调用。
+记忆、上下文压缩和工具内部的独立请求不计入预算。
 
 ## 项目结构
 
