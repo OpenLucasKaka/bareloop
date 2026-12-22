@@ -55,7 +55,7 @@ readable modules you can inspect and change.
 | Agent teams | Experimental | Teammates, JSONL mailboxes, plan review, and shutdown protocol |
 | Skills | Experimental | Discovery and on-demand loading from `.bareloop/skills/` |
 | Scheduling | Experimental | Validated five-field cron, durable queueing, shared-session delivery, and acknowledge/retry handling |
-| Goal/session runtime | In progress | State models exist, but the public session lifecycle is unfinished |
+| Goal/session runtime | In progress | CLI Goal mode supports independent evaluation and optional budgets; the public session lifecycle is unfinished |
 
 ## How it works
 
@@ -255,12 +255,30 @@ endpoint carrying `MCP_REMOTE_TOKEN` must use HTTPS; loopback HTTP remains avail
 | `TOKENIZER_MODEL` | Yes | Transformers tokenizer used to estimate context size |
 | `FALLBACK_MODEL` | No | Reserved fallback model identifier |
 | `MLX_MODEL` | No | Reserved local MLX model identifier |
+| `BARELOOP_GOAL_MAX_ROUNDS` | No | Maximum worker rounds per direct Goal-mode input, including rounds that request tools |
+| `BARELOOP_GOAL_MAX_TOKENS` | No | Combined provider-reported token budget for the worker and built-in evaluator |
 | `BARELOOP_ENABLE_MCP` | No | MCP client discovery; defaults to `true`. Use `false`, `0`, `no`, or `off` to skip it (case-insensitive) |
 | `MCP_LOCAL_URL` | No | Local MCP URL; defaults to `http://127.0.0.1:8000/mcp` |
 | `MCP_REMOTE_URL` | No | Remote MCP fallback URL |
 | `MCP_REMOTE_TOKEN` | No | Bearer token for the remote MCP endpoint |
 | `MCP_HOST` | No | Bundled MCP server bind host; defaults to `127.0.0.1` |
 | `MCP_PORT` | No | Bundled MCP server port; defaults to `8000` |
+
+### Goal budgets
+
+Select **Goal** with `/mode`. The first message sets the goal. Later user feedback renews both
+budgets without replacing the goal; automatic continuations do not. Set either limit to a positive
+integer or leave it blank for no extra limit. The loop still stops after eight consecutive
+incomplete evaluations by default. Normal mode ignores these budgets.
+
+The evaluator can verify the last allowed worker round. If it asks for more work but no rounds
+remain, the loop returns `goal_blocked` instead of continuing.
+
+Token usage is checked **after each worker or evaluator response**, using `usage.total_tokens`
+or the sum of both reported input and output counts.
+The request in flight can overshoot; this is not a generation cap. With a token limit set, missing
+usage or a total at or above the limit returns `goal_blocked` without accepting completion or
+making another call. Separate memory, compaction and tool-internal requests are not counted.
 
 ## Project layout
 

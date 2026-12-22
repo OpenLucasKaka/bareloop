@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
+from time import perf_counter
 from typing import Any
 
 from bareloop.settings import PRIMARY_MODEL, client
+from bareloop.telemetry import ProviderCallMetric
 
 from .prompt_version import GOAL_GATE_SYSTEM_PROMPT
 
@@ -27,6 +30,22 @@ class GoalState:
     iterations: int = 0
     consecutive_incomplete_checks: int = 0
     last_reason: str | None = None
+    worker_rounds: int = 0
+    tokens_used: int | None = 0
+
+    def record_usage(self, call: ProviderCallMetric) -> None:
+        tokens = call.total_tokens
+        if tokens is None and call.input_tokens is not None and call.output_tokens is not None:
+            tokens = call.input_tokens + call.output_tokens
+        if tokens is None or self.tokens_used is None:
+            self.tokens_used = None
+        else:
+            self.tokens_used += tokens
+
+    def block(self, reason: str) -> GoalDecision:
+        self.status = GoalStatus.BLOCKED
+        self.last_reason = reason
+        return GoalDecision(ok=False, reason=reason, impossible=True)
 
 
 @dataclass(frozen=True)
@@ -34,6 +53,7 @@ class GoalDecision:
     ok: bool
     reason: str
     impossible: bool = False
+    provider_call: ProviderCallMetric | None = field(default=None, compare=False, repr=False)
 
 
 GoalEvaluator = Callable[[str, list[str], list[dict[str, Any]]], GoalDecision]
@@ -77,6 +97,7 @@ class OpenAIGoalEvaluator:
             ensure_ascii=False,
             default=str,
         )
+        started_at = perf_counter()
         response = self.api_client.chat.completions.create(
             model=self.model,
             messages=[
@@ -87,7 +108,10 @@ class OpenAIGoalEvaluator:
         content = response.choices[0].message.content
         if not content:
             raise ValueError("goal evaluator returned empty content")
-        return parse_goal_decision(content)
+        call = ProviderCallMetric.succeeded_call(
+            (perf_counter() - started_at) * 1000, getattr(response, "usage", None)
+        )
+        return replace(parse_goal_decision(content), provider_call=call)
 
 
 class GoalController:
@@ -95,11 +119,19 @@ class GoalController:
         self,
         evaluator: GoalEvaluator,
         max_incomplete_checks: int = DEFAULT_STOP_HOOK_MAX_CHECKS,
+        *,
+        max_rounds: int | None = None,
+        max_tokens: int | None = None,
     ):
         if max_incomplete_checks < 1:
             raise ValueError("max_incomplete_checks must be greater than 0")
+        for name, limit in (("max_rounds", max_rounds), ("max_tokens", max_tokens)):
+            if limit is not None and (type(limit) is not int or limit < 1):
+                raise ValueError(f"{name} must be a positive integer")
         self.evaluator = evaluator
         self.max_incomplete_checks = max_incomplete_checks
+        self.max_rounds = max_rounds
+        self.max_tokens = max_tokens
         self.active: GoalState | None = None
 
     def enter_goal_mode(self) -> None:
@@ -119,7 +151,32 @@ class GoalController:
             self.active.status = GoalStatus.ACTIVE
             self.active.consecutive_incomplete_checks = 0
             self.active.last_reason = None
+            self.active.worker_rounds = 0
+            self.active.tokens_used = 0
         return self.active
+
+    def budget_stop(self, *, next_round: bool) -> GoalDecision | None:
+        state = self.active
+        if state is None:
+            return None
+        if self.max_tokens is not None:
+            if state.tokens_used is None:
+                return state.block("Cannot enforce goal token budget: provider usage unavailable")
+            if state.tokens_used >= self.max_tokens:
+                return state.block(
+                    f"Goal token budget reached ({state.tokens_used}/{self.max_tokens})"
+                )
+        if next_round and self.max_rounds is not None and state.worker_rounds >= self.max_rounds:
+            return state.block(f"Goal round budget reached ({self.max_rounds})")
+        return None
+
+    def record_worker_response(self, call: ProviderCallMetric) -> GoalDecision | None:
+        state = self.active
+        if state is None:
+            raise RuntimeError("cannot record a worker response without an active goal")
+        state.worker_rounds += 1
+        state.record_usage(call)
+        return self.budget_stop(next_round=False)
 
     def evaluate_stop(self, evidence: list[dict[str, Any]]) -> GoalDecision:
         state = self.active
@@ -136,6 +193,10 @@ class GoalController:
                 impossible=True,
             )
 
+        if decision.provider_call is not None:
+            state.record_usage(decision.provider_call)
+            if blocked := self.budget_stop(next_round=False):
+                return blocked
         state.last_reason = decision.reason
         if decision.ok:
             state.status = GoalStatus.COMPLETED
@@ -148,13 +209,13 @@ class GoalController:
         state.iterations += 1
         state.consecutive_incomplete_checks += 1
         if state.consecutive_incomplete_checks >= self.max_incomplete_checks:
-            state.status = GoalStatus.BLOCKED
-            state.last_reason = (
+            return state.block(
                 "Goal continuation limit reached after "
                 f"{self.max_incomplete_checks} blocked stop attempts"
             )
-            return GoalDecision(ok=False, reason=state.last_reason, impossible=True)
 
+        if blocked := self.budget_stop(next_round=True):
+            return blocked
         state.status = GoalStatus.ACTIVE
         return decision
 
@@ -172,8 +233,21 @@ class GoalController:
         )
 
 
+def _goal_limit(name: str) -> int | None:
+    value = os.getenv(name, "").strip()
+    if not value:
+        return None
+    if not value.isdecimal() or (limit := int(value)) < 1:
+        raise ValueError(f"{name} must be a positive integer")
+    return limit
+
+
 def create_goal_controller() -> GoalController:
-    return GoalController(OpenAIGoalEvaluator())
+    return GoalController(
+        OpenAIGoalEvaluator(),
+        max_rounds=_goal_limit("BARELOOP_GOAL_MAX_ROUNDS"),
+        max_tokens=_goal_limit("BARELOOP_GOAL_MAX_TOKENS"),
+    )
 
 
 def stop_goal_gate(
